@@ -1,0 +1,20 @@
+# macOS
+.DS_Store
+
+# Xcode
+*.xcuserstate
+xcuserdata/
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# SwiftPM
+.build/
+.swiftpm/
+
+# Downloaded Mihomo binaries (fetched via Scripts/fetch-mihomo.sh)
+App/Resources/Binaries/mihomo
+App/Resources/Binaries/*.gz
+App/Resources/Binaries/*.tmp

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "canonicalPath": "/Users/danielssun/Projects/aurelix/packages/contracts",
+    "packageName": "@aurelix/contracts",
+    "packageVersion": "0.1.0",
+    "gitCommit": "50c1ce66fdbd5170d10bbd23fd7f910eb36bd910",
+    "gitShortCommit": "50c1ce6",
+    "gitDirty": true
+  },
+  "counts": {
+    "totalExports": 369,
+    "totalSchemas": 290,
+    "clientSchemas": 32,
+    "constants": 30,
+    "failedSchemas": 0
+  },
+  "hashes": {
+    "schemasSha256": "7a7fec95654502128757dfe6e471fbe51569b8d6e8611108bc43775f750ba4e8",
+    "clientSchemasSha256": "61e6ae74c81a954cf843dbf775603acd57c15603110214e281b6c56358408977"
+  },
+  "clientSchemaNames": [
+    "accountCredentialsSchema",
+    "accountRefundSummarySchema",
+    "accountSubscriptionSummarySchema",
+    "clientAccountSummarySchema",
+    "clientAuthTokensSchema",
+    "clientDeviceListSchema",
+    "clientDeviceSchema",
+    "clientErrorCodeSchema",
+    "clientErrorResponseSchema",
+    "clientLogoutRequestSchema",
+    "clientOAuthExchangeRequestSchema",
+    "clientPasswordLoginRequestSchema",
+    "clientRefreshRequestSchema",
+    "clientUserSchema",
+    "descriptionFormatSchema",
+    "deviceArchSchema",
+    "deviceMetadataSchema",
+    "hwidSchema",
+    "membershipConnectionCodeSchema",
+    "membershipSchema",
+    "planCycleSchema",
+    "planPriceSchema",
+    "planStatusSchema",
+    "planTagSchema",
+    "publicPlanSchema",
+    "publicPlanSeriesSchema",
+    "subscriptionClientSchema",
+    "subscriptionCredentialsSchema",
+    "subscriptionProtocolSchema",
+    "usageBytesSchema",
+    "usageSummarySchema",
+    "websiteUserIdSchema"
+  ],
+  "failedSchemas": []
+}

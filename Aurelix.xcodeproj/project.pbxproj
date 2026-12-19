@@ -1,0 +1,571 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A10000010000000000000001 /* AurelixApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000001 /* AurelixApp.swift */; };
+		A10000020000000000000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000001 /* AppDelegate.swift */; };
+		A10000030000000000000001 /* MainWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000030000000000000001 /* MainWindowView.swift */; };
+		A10000090000000000000001 /* OverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000070000000000000001 /* OverviewView.swift */; };
+		A100000A0000000000000001 /* ProxiesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000080000000000000001 /* ProxiesView.swift */; };
+		A100000B0000000000000001 /* ConnectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000090000000000000001 /* ConnectionsView.swift */; };
+		A100000C0000000000000001 /* LogsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000A0000000000000001 /* LogsView.swift */; };
+		A100000D0000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000B0000000000000001 /* SettingsView.swift */; };
+		A100000E0000000000000001 /* SparkleUpdaterController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000C0000000000000001 /* SparkleUpdaterController.swift */; };
+		A10000110000000000000001 /* AurelixTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000D0000000000000001 /* AurelixTheme.swift */; };
+		A10000120000000000000001 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000E0000000000000001 /* LoginView.swift */; };
+		A10000130000000000000001 /* I18n.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000F0000000000000001 /* I18n.swift */; };
+		A10000140000000000000001 /* I18nCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000100000000000000001 /* I18nCatalog.swift */; };
+		A100000F0000000000000001 /* PrivilegedHelperClient in Frameworks */ = {isa = PBXBuildFile; productRef = A60000060000000000000001 /* PrivilegedHelperClient */; };
+		A10000100000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = A60000070000000000000001 /* Sparkle */; };
+		B10000010000000000000001 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000001 /* main.swift */; };
+		B10000020000000000000001 /* HelperDaemonServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000020000000000000001 /* HelperDaemonServer.swift */; };
+		B10000030000000000000001 /* PeerCodeSignatureVerifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000030000000000000001 /* PeerCodeSignatureVerifier.swift */; };
+		B10000040000000000000001 /* AurelixShared in Frameworks */ = {isa = PBXBuildFile; productRef = A60000010000000000000001 /* AurelixShared */; };
+		A10000040000000000000001 /* AurelixShared in Frameworks */ = {isa = PBXBuildFile; productRef = A60000010000000000000001 /* AurelixShared */; };
+		A10000050000000000000001 /* MihomoCore in Frameworks */ = {isa = PBXBuildFile; productRef = A60000020000000000000001 /* MihomoCore */; };
+		A10000060000000000000001 /* SystemProxyCore in Frameworks */ = {isa = PBXBuildFile; productRef = A60000030000000000000001 /* SystemProxyCore */; };
+		A10000070000000000000001 /* AppState in Frameworks */ = {isa = PBXBuildFile; productRef = A60000040000000000000001 /* AppState */; };
+		A10000080000000000000001 /* AurelixService in Frameworks */ = {isa = PBXBuildFile; productRef = A60000050000000000000001 /* AurelixService */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A20000010000000000000001 /* AurelixApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AurelixApp.swift; sourceTree = "<group>"; };
+		A20000020000000000000001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		A20000030000000000000001 /* MainWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowView.swift; sourceTree = "<group>"; };
+		A20000070000000000000001 /* OverviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewView.swift; sourceTree = "<group>"; };
+		A20000080000000000000001 /* ProxiesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProxiesView.swift; sourceTree = "<group>"; };
+		A20000090000000000000001 /* ConnectionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionsView.swift; sourceTree = "<group>"; };
+		A200000A0000000000000001 /* LogsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogsView.swift; sourceTree = "<group>"; };
+		A200000B0000000000000001 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		A200000C0000000000000001 /* SparkleUpdaterController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SparkleUpdaterController.swift; sourceTree = "<group>"; };
+		A200000D0000000000000001 /* AurelixTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AurelixTheme.swift; sourceTree = "<group>"; };
+		A200000E0000000000000001 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
+		A200000F0000000000000001 /* I18n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = I18n.swift; sourceTree = "<group>"; };
+		A20000100000000000000001 /* I18nCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = I18nCatalog.swift; sourceTree = "<group>"; };
+		B20000010000000000000001 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		B20000020000000000000001 /* HelperDaemonServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperDaemonServer.swift; sourceTree = "<group>"; };
+		B20000030000000000000001 /* PeerCodeSignatureVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeerCodeSignatureVerifier.swift; sourceTree = "<group>"; };
+		B20000040000000000000001 /* link.aurelixes.macos.helper.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = link.aurelixes.macos.helper.plist; sourceTree = "<group>"; };
+		B20000050000000000000001 /* link.aurelixes.macos.helper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = link.aurelixes.macos.helper; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000040000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A20000050000000000000001 /* Aurelix.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Aurelix.entitlements; sourceTree = "<group>"; };
+		A20000060000000000000001 /* Aurelix.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Aurelix.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A30000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000040000000000000001 /* AurelixShared in Frameworks */,
+				A10000050000000000000001 /* MihomoCore in Frameworks */,
+				A10000060000000000000001 /* SystemProxyCore in Frameworks */,
+				A10000070000000000000001 /* AppState in Frameworks */,
+				A10000080000000000000001 /* AurelixService in Frameworks */,
+				A100000F0000000000000001 /* PrivilegedHelperClient in Frameworks */,
+				A10000100000000000000001 /* Sparkle in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B30000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000040000000000000001 /* AurelixShared in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A40000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A40000020000000000000001 /* App */,
+				B40000010000000000000001 /* Helper */,
+				A40000050000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A40000020000000000000001 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				A20000010000000000000001 /* AurelixApp.swift */,
+				A20000020000000000000001 /* AppDelegate.swift */,
+				A40000030000000000000001 /* UI */,
+				A40000060000000000000001 /* Updates */,
+				A40000040000000000000001 /* Support */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		A40000030000000000000001 /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				A40000070000000000000001 /* Theme */,
+				A40000080000000000000001 /* i18n */,
+				A200000E0000000000000001 /* LoginView.swift */,
+				A20000030000000000000001 /* MainWindowView.swift */,
+				A20000070000000000000001 /* OverviewView.swift */,
+				A20000080000000000000001 /* ProxiesView.swift */,
+				A20000090000000000000001 /* ConnectionsView.swift */,
+				A200000A0000000000000001 /* LogsView.swift */,
+				A200000B0000000000000001 /* SettingsView.swift */,
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
+		A40000070000000000000001 /* Theme */ = {
+			isa = PBXGroup;
+			children = (
+				A200000D0000000000000001 /* AurelixTheme.swift */,
+			);
+			path = Theme;
+			sourceTree = "<group>";
+		};
+		A40000080000000000000001 /* i18n */ = {
+			isa = PBXGroup;
+			children = (
+				A200000F0000000000000001 /* I18n.swift */,
+				A20000100000000000000001 /* I18nCatalog.swift */,
+			);
+			path = i18n;
+			sourceTree = "<group>";
+		};
+		A40000040000000000000001 /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				A20000040000000000000001 /* Info.plist */,
+				A20000050000000000000001 /* Aurelix.entitlements */,
+			);
+			path = Support;
+			sourceTree = "<group>";
+		};
+		A40000050000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A20000060000000000000001 /* Aurelix.app */,
+				B20000050000000000000001 /* link.aurelixes.macos.helper */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A40000060000000000000001 /* Updates */ = {
+			isa = PBXGroup;
+			children = (
+				A200000C0000000000000001 /* SparkleUpdaterController.swift */,
+			);
+			path = Updates;
+			sourceTree = "<group>";
+		};
+		B40000010000000000000001 /* Helper */ = {
+			isa = PBXGroup;
+			children = (
+				B40000020000000000000001 /* Sources */,
+				B40000030000000000000001 /* Support */,
+			);
+			path = Helper;
+			sourceTree = "<group>";
+		};
+		B40000020000000000000001 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				B20000010000000000000001 /* main.swift */,
+				B20000020000000000000001 /* HelperDaemonServer.swift */,
+				B20000030000000000000001 /* PeerCodeSignatureVerifier.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		B40000030000000000000001 /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				B20000040000000000000001 /* link.aurelixes.macos.helper.plist */,
+			);
+			path = Support;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A50000010000000000000001 /* Aurelix */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A80000020000000000000001 /* Build configuration list for PBXNativeTarget "Aurelix" */;
+			buildPhases = (
+				A30000020000000000000001 /* Sources */,
+				A30000010000000000000001 /* Frameworks */,
+				A30000030000000000000001 /* Resources */,
+				A30000040000000000000001 /* Embed Mihomo Helper Binary */,
+				A30000050000000000000001 /* Embed Privileged TUN Helper Daemon */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B50000020000000000000001 /* PBXTargetDependency */,
+			);
+			name = Aurelix;
+			packageProductDependencies = (
+				A60000010000000000000001 /* AurelixShared */,
+				A60000020000000000000001 /* MihomoCore */,
+				A60000030000000000000001 /* SystemProxyCore */,
+				A60000040000000000000001 /* AppState */,
+				A60000050000000000000001 /* AurelixService */,
+				A60000060000000000000001 /* PrivilegedHelperClient */,
+				A60000070000000000000001 /* Sparkle */,
+			);
+			productName = Aurelix;
+			productReference = A20000060000000000000001 /* Aurelix.app */;
+			productType = "com.apple.product-type.application";
+		};
+		B50000010000000000000001 /* AurelixHelper */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B80000010000000000000001 /* Build configuration list for PBXNativeTarget "AurelixHelper" */;
+			buildPhases = (
+				B30000020000000000000001 /* Sources */,
+				B30000010000000000000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AurelixHelper;
+			packageProductDependencies = (
+				A60000010000000000000001 /* AurelixShared */,
+			);
+			productName = link.aurelixes.macos.helper;
+			productReference = B20000050000000000000001 /* link.aurelixes.macos.helper */;
+			productType = "com.apple.product-type.tool";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXContainerItemProxy section */
+		B50000030000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A70000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B50000010000000000000001;
+			remoteInfo = AurelixHelper;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		B50000020000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B50000010000000000000001 /* AurelixHelper */;
+			targetProxy = B50000030000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXProject section */
+		A70000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = A80000010000000000000001 /* Build configuration list for PBXProject "Aurelix" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A40000010000000000000001;
+			packageReferences = (
+				A60000100000000000000001 /* XCLocalSwiftPackageReference "Packages/AurelixCore" */,
+				A60000200000000000000001 /* XCRemoteSwiftPackageReference "Sparkle" */,
+			);
+			productRefGroup = A40000050000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A50000010000000000000001 /* Aurelix */,
+				B50000010000000000000001 /* AurelixHelper */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A30000030000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A30000040000000000000001 /* Embed Mihomo Helper Binary */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Embed Mihomo Helper Binary";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "set -euo pipefail\nSRC=\"${SRCROOT}/App/Resources/Binaries/mihomo\"\nDEST_DIR=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Helpers\"\nDEST=\"${DEST_DIR}/mihomo\"\nif [[ -x \"${SRC}\" ]]; then\n  mkdir -p \"${DEST_DIR}\"\n  cp -f \"${SRC}\" \"${DEST}\"\n  chmod +x \"${DEST}\"\n  SIGN_ID=\"${EXPANDED_CODE_SIGN_IDENTITY:-}\"\n  if [[ -z \"${SIGN_ID}\" || \"${SIGN_ID}\" == \"-\" ]]; then\n    /usr/bin/codesign --force --sign - --timestamp=none \"${DEST}\"\n  else\n    /usr/bin/codesign --force --sign \"${SIGN_ID}\" --options runtime --timestamp \"${DEST}\"\n  fi\n  echo \"Embedded & signed Mihomo binary at ${DEST}\"\nelse\n  echo \"warning: App/Resources/Binaries/mihomo not found. Run ./Scripts/fetch-mihomo.sh to bundle Mihomo v1.19.35.\"\nfi\n";
+		};
+		A30000050000000000000001 /* Embed Privileged TUN Helper Daemon */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Embed Privileged TUN Helper Daemon";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "set -euo pipefail\nHELPER_BIN=\"${BUILT_PRODUCTS_DIR}/link.aurelixes.macos.helper\"\nHELPER_PLIST=\"${SRCROOT}/Helper/Support/link.aurelixes.macos.helper.plist\"\nDEST_DIR=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchDaemons\"\nmkdir -p \"${DEST_DIR}\"\ncp -f \"${HELPER_PLIST}\" \"${DEST_DIR}/link.aurelixes.macos.helper.plist\"\nif [[ -x \"${HELPER_BIN}\" ]]; then\n  cp -f \"${HELPER_BIN}\" \"${DEST_DIR}/link.aurelixes.macos.helper\"\n  chmod 755 \"${DEST_DIR}/link.aurelixes.macos.helper\"\n  SIGN_ID=\"${EXPANDED_CODE_SIGN_IDENTITY:-}\"\n  if [[ -z \"${SIGN_ID}\" || \"${SIGN_ID}\" == \"-\" ]]; then\n    /usr/bin/codesign --force --sign - --timestamp=none \"${DEST_DIR}/link.aurelixes.macos.helper\"\n  else\n    /usr/bin/codesign --force --sign \"${SIGN_ID}\" --options runtime --timestamp \"${DEST_DIR}/link.aurelixes.macos.helper\"\n  fi\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A30000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000010000000000000001 /* AurelixApp.swift in Sources */,
+				A10000020000000000000001 /* AppDelegate.swift in Sources */,
+				A10000030000000000000001 /* MainWindowView.swift in Sources */,
+				A10000090000000000000001 /* OverviewView.swift in Sources */,
+				A100000A0000000000000001 /* ProxiesView.swift in Sources */,
+				A100000B0000000000000001 /* ConnectionsView.swift in Sources */,
+				A100000C0000000000000001 /* LogsView.swift in Sources */,
+				A100000D0000000000000001 /* SettingsView.swift in Sources */,
+				A100000E0000000000000001 /* SparkleUpdaterController.swift in Sources */,
+				A10000110000000000000001 /* AurelixTheme.swift in Sources */,
+				A10000120000000000000001 /* LoginView.swift in Sources */,
+				A10000130000000000000001 /* I18n.swift in Sources */,
+				A10000140000000000000001 /* I18nCatalog.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B30000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000010000000000000001 /* main.swift in Sources */,
+				B10000020000000000000001 /* HelperDaemonServer.swift in Sources */,
+				B10000030000000000000001 /* PeerCodeSignatureVerifier.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A90000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		A90000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		A90000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				AURELIX_API_BASE_URL = "https://aurelixes.link";
+				CODE_SIGN_ENTITLEMENTS = App/Support/Aurelix.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = App/Support/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = link.aurelixes.macos;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		A90000040000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = "arm64 x86_64";
+				AURELIX_API_BASE_URL = "https://aurelixes.link";
+				CODE_SIGN_ENTITLEMENTS = App/Support/Aurelix.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = App/Support/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = link.aurelixes.macos;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		B90000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = link.aurelixes.macos.helper;
+				PRODUCT_NAME = link.aurelixes.macos.helper;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		B90000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = "arm64 x86_64";
+				CODE_SIGN_IDENTITY = "-";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = link.aurelixes.macos.helper;
+				PRODUCT_NAME = link.aurelixes.macos.helper;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A80000010000000000000001 /* Build configuration list for PBXProject "Aurelix" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A90000010000000000000001 /* Debug */,
+				A90000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A80000020000000000000001 /* Build configuration list for PBXNativeTarget "Aurelix" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A90000030000000000000001 /* Debug */,
+				A90000040000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B80000010000000000000001 /* Build configuration list for PBXNativeTarget "AurelixHelper" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B90000010000000000000001 /* Debug */,
+				B90000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A60000100000000000000001 /* XCLocalSwiftPackageReference "Packages/AurelixCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/AurelixCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		A60000200000000000000001 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.6.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A60000010000000000000001 /* AurelixShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A60000100000000000000001 /* XCLocalSwiftPackageReference "Packages/AurelixCore" */;
+			productName = AurelixShared;
+		};
+		A60000020000000000000001 /* MihomoCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A60000100000000000000001 /* XCLocalSwiftPackageReference "Packages/AurelixCore" */;
+			productName = MihomoCore;
+		};
+		A60000030000000000000001 /* SystemProxyCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A60000100000000000000001 /* XCLocalSwiftPackageReference "Packages/AurelixCore" */;
+			productName = SystemProxyCore;
+		};
+		A60000040000000000000001 /* AppState */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A60000100000000000000001 /* XCLocalSwiftPackageReference "Packages/AurelixCore" */;
+			productName = AppState;
+		};
+		A60000050000000000000001 /* AurelixService */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A60000100000000000000001 /* XCLocalSwiftPackageReference "Packages/AurelixCore" */;
+			productName = AurelixService;
+		};
+		A60000060000000000000001 /* PrivilegedHelperClient */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A60000100000000000000001 /* XCLocalSwiftPackageReference "Packages/AurelixCore" */;
+			productName = PrivilegedHelperClient;
+		};
+		A60000070000000000000001 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A60000200000000000000001 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = A70000010000000000000001 /* Project object */;
+}

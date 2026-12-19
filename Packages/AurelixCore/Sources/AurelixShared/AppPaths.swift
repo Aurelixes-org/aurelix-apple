@@ -1,0 +1,73 @@
+import Foundation
+
+public struct AppPaths: Sendable {
+    public let applicationSupportDirectory: URL
+    public let profilesDirectory: URL
+    public let profilesIndexFile: URL
+    public let runtimeConfigFile: URL
+    public let pidFile: URL
+    public let proxySnapshotFile: URL
+    public let userSocketPath: String
+    public let privilegedSocketPath: String
+    public let helperSocketPath: String
+
+    public init(
+        applicationSupportDirectory: URL? = nil,
+        userSocketPath: String? = nil,
+        privilegedSocketPath: String? = nil,
+        helperSocketPath: String? = nil
+    ) {
+        let baseDir: URL
+        if let applicationSupportDirectory {
+            baseDir = applicationSupportDirectory
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+            baseDir = appSupport.appendingPathComponent("Aurelix", isDirectory: true)
+        }
+
+        self.applicationSupportDirectory = baseDir
+        self.profilesDirectory = baseDir.appendingPathComponent("profiles", isDirectory: true)
+        self.profilesIndexFile = self.profilesDirectory.appendingPathComponent("index.json", isDirectory: false)
+        self.runtimeConfigFile = baseDir.appendingPathComponent("config.runtime.yaml", isDirectory: false)
+        self.pidFile = baseDir.appendingPathComponent("mihomo.pid", isDirectory: false)
+        self.proxySnapshotFile = baseDir.appendingPathComponent("proxy_snapshot.json", isDirectory: false)
+        // Keep UDS paths short (< 104 bytes macOS sockaddr_un.sun_path limit).
+        self.userSocketPath = userSocketPath ?? "/tmp/aurelix-mihomo-\(getuid()).sock"
+        self.privilegedSocketPath = privilegedSocketPath ?? "/var/run/aurelix-mihomo.sock"
+        self.helperSocketPath = helperSocketPath ?? "/var/run/aurelix-helper.sock"
+    }
+
+    public static let `default` = AppPaths()
+
+    public func ensureDirectoriesExist() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: applicationSupportDirectory, withIntermediateDirectories: true)
+        try fm.createDirectory(at: profilesDirectory, withIntermediateDirectories: true)
+    }
+
+    /// Resolves the bundled Mihomo Universal Binary (`Contents/Helpers/mihomo`),
+    /// with a development fallback to `AURELIX_MIHOMO_BIN` env var.
+    public static func resolveMihomoBinaryURL(bundle: Bundle = .main) -> URL? {
+        if let envPath = ProcessInfo.processInfo.environment["AURELIX_MIHOMO_BIN"],
+           !envPath.isEmpty,
+           FileManager.default.isExecutableFile(atPath: envPath) {
+            return URL(fileURLWithPath: envPath)
+        }
+
+        let helpersBinary = bundle.bundleURL
+            .appendingPathComponent("Contents", isDirectory: true)
+            .appendingPathComponent("Helpers", isDirectory: true)
+            .appendingPathComponent("mihomo", isDirectory: false)
+        if FileManager.default.isExecutableFile(atPath: helpersBinary.path) {
+            return helpersBinary
+        }
+
+        if let resourceBinary = bundle.url(forResource: "mihomo", withExtension: nil),
+           FileManager.default.isExecutableFile(atPath: resourceBinary.path) {
+            return resourceBinary
+        }
+
+        return nil
+    }
+}

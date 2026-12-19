@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>link.aurelixes.macos.helper</string>
+    <key>BundleProgram</key>
+    <string>Contents/Library/LaunchDaemons/link.aurelixes.macos.helper</string>
+    <key>AssociatedBundleIdentifiers</key>
+    <array>
+        <string>link.aurelixes.macos</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/var/log/aurelix-helper.log</string>
+    <key>StandardErrorPath</key>
+    <string>/var/log/aurelix-helper.err.log</string>
+</dict>
+</plist>

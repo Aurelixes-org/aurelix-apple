@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Aurelix for macOS — Universal Release Build, Developer ID Signing, Notarization & DMG Packaging
+#
+# Required environment variables for signed + notarized distribution:
+#   AURELIX_SIGN_IDENTITY        e.g. "Developer ID Application: Your Name (TEAMID)"
+#   AURELIX_NOTARY_PROFILE       Keychain profile name created via `xcrun notarytool store-credentials`
+#
+# Optional flags:
+#   --ad-hoc                     Sign ad-hoc (local testing only, skips notarization)
+#   --skip-notarize              Sign with Developer ID but skip notarytool & stapler
+#   --output-dir <path>          Output directory (default: ./dist)
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+AD_HOC=0
+SKIP_NOTARIZE=0
+OUTPUT_DIR="${ROOT_DIR}/dist"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --ad-hoc)
+      AD_HOC=1
+      SKIP_NOTARIZE=1
+      shift
+      ;;
+    --skip-notarize)
+      SKIP_NOTARIZE=1
+      shift
+      ;;
+    --output-dir)
+      OUTPUT_DIR="$2"
+      shift 2
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+MIHOMO_BIN="${ROOT_DIR}/App/Resources/Binaries/mihomo"
+if [[ ! -x "${MIHOMO_BIN}" ]]; then
+  echo "[package-dmg] Mihomo binary missing; fetching v1.19.35 Universal Binary..."
+  "${ROOT_DIR}/Scripts/fetch-mihomo.sh"
+fi
+
+if [[ "${AD_HOC}" -eq 0 ]]; then
+  : "${AURELIX_SIGN_IDENTITY:?Set AURELIX_SIGN_IDENTITY (e.g. 'Developer ID Application: ...') or pass --ad-hoc}"
+  if [[ "${SKIP_NOTARIZE}" -eq 0 ]]; then
+    : "${AURELIX_NOTARY_PROFILE:?Set AURELIX_NOTARY_PROFILE (xcrun notarytool profile) or pass --skip-notarize}"
+  fi
+fi
+
+BUILD_DIR="${OUTPUT_DIR}/build"
+STAGE_DIR="${OUTPUT_DIR}/dmg-stage"
+rm -rf "${BUILD_DIR}" "${STAGE_DIR}"
+mkdir -p "${BUILD_DIR}" "${STAGE_DIR}"
+
+echo "[package-dmg] Building Universal Release (arm64 + x86_64) of Aurelix.app..."
+API_BASE_URL="${AURELIX_API_BASE_URL:-https://aurelixes.link}"
+if [[ "${AD_HOC}" -eq 1 ]]; then
+  xcodebuild \
+    -project "${ROOT_DIR}/Aurelix.xcodeproj" \
+    -scheme Aurelix \
+    -configuration Release \
+    ARCHS="arm64 x86_64" \
+    ONLY_ACTIVE_ARCH=NO \
+    AURELIX_API_BASE_URL="${API_BASE_URL}" \
+    CONFIGURATION_BUILD_DIR="${BUILD_DIR}" \
+    CODE_SIGN_IDENTITY="-" \
+    CODE_SIGNING_REQUIRED=NO \
+    build
+else
+  xcodebuild \
+    -project "${ROOT_DIR}/Aurelix.xcodeproj" \
+    -scheme Aurelix \
+    -configuration Release \
+    ARCHS="arm64 x86_64" \
+    ONLY_ACTIVE_ARCH=NO \
+    AURELIX_API_BASE_URL="${API_BASE_URL}" \
+    CONFIGURATION_BUILD_DIR="${BUILD_DIR}" \
+    CODE_SIGN_STYLE=Manual \
+    CODE_SIGN_IDENTITY="${AURELIX_SIGN_IDENTITY}" \
+    OTHER_CODE_SIGN_FLAGS="--timestamp --options runtime" \
+    build
+fi
+
+APP_PATH="${BUILD_DIR}/Aurelix.app"
+if [[ ! -d "${APP_PATH}" ]]; then
+  echo "[package-dmg] ERROR: Aurelix.app not found at ${APP_PATH}" >&2
+  exit 1
+fi
+
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${APP_PATH}/Contents/Info.plist" 2>/dev/null || echo '0.1.0')"
+DMG_NAME="Aurelix-${VERSION}-universal.dmg"
+DMG_PATH="${OUTPUT_DIR}/${DMG_NAME}"
+rm -f "${DMG_PATH}"
+
+sign_item() {
+  local target="$1"
+  shift
+  if [[ "${AD_HOC}" -eq 1 ]]; then
+    codesign --force --sign - --timestamp=none "$@" "${target}"
+  else
+    codesign --force --sign "${AURELIX_SIGN_IDENTITY}" --options runtime --timestamp "$@" "${target}"
+  fi
+}
+
+echo "[package-dmg] Signing embedded helpers and app bundle..."
+if [[ -f "${APP_PATH}/Contents/Helpers/mihomo" ]]; then
+  sign_item "${APP_PATH}/Contents/Helpers/mihomo"
+fi
+if [[ -f "${APP_PATH}/Contents/Library/LaunchDaemons/link.aurelixes.macos.helper" ]]; then
+  sign_item "${APP_PATH}/Contents/Library/LaunchDaemons/link.aurelixes.macos.helper"
+fi
+
+# Re-sign Sparkle XPC services / Updater.app inside Frameworks if present
+if [[ -d "${APP_PATH}/Contents/Frameworks/Sparkle.framework" ]]; then
+  SPARKLE_FW="${APP_PATH}/Contents/Frameworks/Sparkle.framework/Versions/B"
+  for nested in \
+    "${SPARKLE_FW}/XPCServices/Installer.xpc" \
+    "${SPARKLE_FW}/XPCServices/Downloader.xpc" \
+    "${SPARKLE_FW}/Autoupdate" \
+    "${SPARKLE_FW}/Updater.app" \
+    "${APP_PATH}/Contents/Frameworks/Sparkle.framework"; do
+    if [[ -e "${nested}" ]]; then
+      sign_item "${nested}"
+    fi
+  done
+fi
+
+sign_item "${APP_PATH}" --entitlements "${ROOT_DIR}/App/Support/Aurelix.entitlements"
+
+echo "[package-dmg] Verifying app bundle signature..."
+codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+
+echo "[package-dmg] Creating DMG at ${DMG_PATH}..."
+cp -R "${APP_PATH}" "${STAGE_DIR}/Aurelix.app"
+ln -s /Applications "${STAGE_DIR}/Applications"
+
+hdiutil create \
+  -volname "Aurelix" \
+  -srcfolder "${STAGE_DIR}" \
+  -ov \
+  -format UDZO \
+  "${DMG_PATH}"
+
+if [[ "${AD_HOC}" -eq 0 ]]; then
+  echo "[package-dmg] Signing DMG..."
+  codesign --force --sign "${AURELIX_SIGN_IDENTITY}" --timestamp "${DMG_PATH}"
+fi
+
+if [[ "${SKIP_NOTARIZE}" -eq 0 ]]; then
+  echo "[package-dmg] Submitting DMG for Apple notarization..."
+  xcrun notarytool submit "${DMG_PATH}" \
+    --keychain-profile "${AURELIX_NOTARY_PROFILE}" \
+    --wait
+
+  echo "[package-dmg] Stapling notarization ticket..."
+  xcrun stapler staple "${DMG_PATH}"
+
+  echo "[package-dmg] Assessing Gatekeeper acceptance..."
+  spctl --assess --type open --context context:primary-signature --verbose=2 "${DMG_PATH}"
+fi
+
+shasum -a 256 "${DMG_PATH}" > "${DMG_PATH}.sha256"
+echo "[package-dmg] Done: ${DMG_PATH}"
+cat "${DMG_PATH}.sha256"
