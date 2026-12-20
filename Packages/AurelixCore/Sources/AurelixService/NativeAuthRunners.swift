@@ -16,31 +16,16 @@ public final class OAuthWebAuthSessionRunner: NSObject, ASWebAuthenticationPrese
         callbackURLScheme: String = AurelixContractConstants.callbackScheme
     ) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
-            let session = ASWebAuthenticationSession(
+            let session = Self.makeSession(
                 url: url,
-                callbackURLScheme: callbackURLScheme
-            ) { [weak self] callbackURL, error in
-                Task { @MainActor in
-                    self?.activeSession = nil
-                }
-
-                if let error {
-                    let nsError = error as NSError
-                    if nsError.domain == ASWebAuthenticationSessionErrorDomain,
-                       nsError.code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
-                        continuation.resume(throwing: AurelixServiceError.cancelled)
-                    } else {
-                        continuation.resume(throwing: AurelixServiceError.networkError(error.localizedDescription))
+                callbackURLScheme: callbackURLScheme,
+                continuation: continuation,
+                onComplete: { [weak self] in
+                    Task { @MainActor in
+                        self?.activeSession = nil
                     }
-                    return
                 }
-
-                guard let callbackURL else {
-                    continuation.resume(throwing: AurelixServiceError.invalidOAuthCode)
-                    return
-                }
-                continuation.resume(returning: callbackURL)
-            }
+            )
 
             session.presentationContextProvider = self
             session.prefersEphemeralWebBrowserSession = false
@@ -50,6 +35,39 @@ public final class OAuthWebAuthSessionRunner: NSObject, ASWebAuthenticationPrese
                 self.activeSession = nil
                 continuation.resume(throwing: AurelixServiceError.networkError("Failed to start ASWebAuthenticationSession."))
             }
+        }
+    }
+
+    /// Created in a `nonisolated` context so Swift 6 does not attach a `@MainActor`
+    /// `_dispatch_assert_queue` check to `ASWebAuthenticationSession`'s background XPC callback.
+    private nonisolated static func makeSession(
+        url: URL,
+        callbackURLScheme: String,
+        continuation: CheckedContinuation<URL, Error>,
+        onComplete: @escaping @Sendable () -> Void
+    ) -> ASWebAuthenticationSession {
+        ASWebAuthenticationSession(
+            url: url,
+            callbackURLScheme: callbackURLScheme
+        ) { callbackURL, error in
+            onComplete()
+
+            if let error {
+                let nsError = error as NSError
+                if nsError.domain == ASWebAuthenticationSessionErrorDomain,
+                   nsError.code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
+                    continuation.resume(throwing: AurelixServiceError.cancelled)
+                } else {
+                    continuation.resume(throwing: AurelixServiceError.networkError(error.localizedDescription))
+                }
+                return
+            }
+
+            guard let callbackURL else {
+                continuation.resume(throwing: AurelixServiceError.invalidOAuthCode)
+                return
+            }
+            continuation.resume(returning: callbackURL)
         }
     }
 

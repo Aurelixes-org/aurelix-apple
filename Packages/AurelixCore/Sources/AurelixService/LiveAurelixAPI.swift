@@ -101,6 +101,37 @@ public struct LiveAurelixAPI: AurelixAPIProtocol, Sendable {
         return dto.toDomain()
     }
 
+    public func fetchTrafficAccount(accessToken: String) async throws -> TrafficAccountSummary? {
+        guard var components = URLComponents(url: endpointURL(path: "/v1/client/traffic"), resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        components.queryItems = [URLQueryItem(name: "kind", value: "purchase")]
+        guard let url = components.url else { return nil }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Aurelix-macOS/\(clientVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue(clientVersion, forHTTPHeaderField: "X-Client-Version")
+        request.setValue(contractVersion, forHTTPHeaderField: "X-Contract-Version")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+
+        let (data, http) = try await transport.data(for: request)
+        if http.statusCode == 404 {
+            return nil
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw Self.mapHTTPError(statusCode: http.statusCode, body: data)
+        }
+        do {
+            let dto = try ContractJSONCoding.makeDecoder().decode(TrafficAccountDTO.self, from: data)
+            return dto.toDomain()
+        } catch {
+            throw AurelixServiceError.decodingError(error.localizedDescription)
+        }
+    }
+
     public func fetchDevices(accessToken: String) async throws -> [ClientDevice] {
         let request = try makeRequest(
             method: "GET",
@@ -121,6 +152,20 @@ public struct LiveAurelixAPI: AurelixAPIProtocol, Sendable {
         } catch {
             throw AurelixServiceError.decodingError(error.localizedDescription)
         }
+    }
+
+    public func bindDevice(
+        membershipId: String,
+        device: DeviceMetadata,
+        accessToken: String
+    ) async throws -> ClientDevice {
+        let dto: ClientBindDeviceResponseDTO = try await sendJSON(
+            method: "POST",
+            path: "/v1/client/devices",
+            accessToken: accessToken,
+            body: ClientBindDeviceRequestDTO(membershipId: membershipId, device: device)
+        )
+        return dto.device
     }
 
     public func revokeDevice(deviceId: String, accessToken: String) async throws {
@@ -284,6 +329,8 @@ public struct LiveAurelixAPI: AurelixAPIProtocol, Sendable {
             return .pkceVerificationFailed
         case "DEVICE_LIMIT_EXCEEDED":
             return .deviceLimitExceeded(message)
+        case "MEMBERSHIP_INACTIVE", "PLAN_EXPIRED":
+            return .membershipInactive(message)
         case "TOKEN_REUSE_DETECTED":
             return .tokenReuseDetected
         case "AUTH_REQUIRED", "INVALID_REFRESH_TOKEN":

@@ -2,6 +2,13 @@
 
 This file defines the engineering rules, architectural boundaries, and workflows for AI agents and developers working in `aurelix-apple`.
 
+## 0. Mandatory Execution Gate (No Unapproved Code Changes)
+
+- **Never create, edit, or delete files or start implementing code without explicit user authorization.**
+- When the user asks a question, reports a symptom/screenshot, discusses design/UI/architecture, or explores an option:
+  1. Investigate read-only as needed, explain the root cause / options clearly, and propose a concrete plan.
+  2. **Stop and wait** for the user's explicit go-ahead (e.g., "改", "确认", "实现", "开始") before modifying any file or writing code.
+
 ## 1. Project Identity & Hard Constraints
 
 - **Product**: **Aurelix for macOS** — native macOS proxy client powered by the official unmodified **Mihomo** kernel.
@@ -38,6 +45,10 @@ This file defines the engineering rules, architectural boundaries, and workflows
    - Store credentials in macOS Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
    - OAuth / third-party login must use `ASWebAuthenticationSession` (`aurelix://auth/callback`) with **PKCE (S256)** + random `state` + short-lived single-use `code`.
    - HWID is `SHA-256(IOPlatformUUID + appSalt)` — treat it as a stable device identifier for device-slot binding, not a standalone authentication secret.
+6. **Centralized i18n & Zero Hardcoded User-Facing Copy**:
+   - **Never** hardcode user-facing Chinese or English error messages, status notices, or UI copy inside business logic (`AppState`, `AurelixService`, `MihomoCore`, `SystemProxyCore`, `PrivilegedHelperClient`) or individual SwiftUI views.
+   - Business logic must emit **typed notice/error enums** (`AppNotice`, `AurelixServiceError`, `AurelixError`, `HelperServiceInstallError`).
+   - All user-visible text (error banners, auto-disconnect reasons, dialogs, labels, localized event notices) must be resolved centrally through `App/UI/i18n/` (`I18nStore` / `I18nCatalog`) according to the active app language (`zh-Hans` / `en`).
 
 ## 3. Visual Design System — Vantage (Aligned with Aurelix Web)
 

@@ -98,8 +98,8 @@ struct ConnectionsView: View {
             .disabled(!appStore.lifecycleState.isRunning || connectionStore.connections.isEmpty)
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .background(AurelixTheme.surface)
+        .frame(height: AurelixTheme.topBarHeight)
+        .background(AurelixTheme.canvas.ignoresSafeArea(edges: .top))
     }
 
     private var filteredConnections: [MihomoConnection] {
@@ -166,7 +166,7 @@ private struct TrafficSparklineHeader: View {
                         Text(trafficStore.formattedUpload)
                             .font(.system(size: 18, weight: .medium, design: .monospaced))
                             .monospacedDigit()
-                            .foregroundStyle(AurelixTheme.accent)
+                            .foregroundStyle(AurelixTheme.accentText)
                     }
                 }
 
@@ -258,7 +258,7 @@ private struct ConnectionRowView: View {
 
                 HStack(spacing: 7) {
                     Text(connection.chains.reversed().joined(separator: " → "))
-                        .foregroundStyle(AurelixTheme.accent)
+                        .foregroundStyle(AurelixTheme.accentText)
                     Text("•")
                         .foregroundStyle(AurelixTheme.ruleStrong)
                     Text(ruleDescription)
@@ -280,7 +280,7 @@ private struct ConnectionRowView: View {
                 Text("↓ \(ByteCountDisplayFormatter.formatBytes(connection.download))")
                     .foregroundStyle(AurelixTheme.info)
                 Text("↑ \(ByteCountDisplayFormatter.formatBytes(connection.upload))")
-                    .foregroundStyle(AurelixTheme.accentGlow)
+                    .foregroundStyle(AurelixTheme.accentText)
             }
             .font(.system(size: 11, design: .monospaced))
             .monospacedDigit()

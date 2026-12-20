@@ -1,4 +1,5 @@
 import AurelixShared
+import Darwin
 import Foundation
 import Network
 
@@ -68,6 +69,66 @@ public actor PrivilegedHelperClient {
             throw PrivilegedHelperError.helperRejected(response.errorMessage ?? "Unknown error")
         }
         return response
+    }
+
+    /// Best-effort synchronous stop for `applicationWillTerminate` / `SIGTERM` / `SIGINT`
+    /// so a running privileged TUN Mihomo instance is cleanly shut down when the user quits via Command+Q.
+    public nonisolated static func stopMihomoSynchronously(
+        socketPath: String = AppPaths.default.helperSocketPath,
+        timeoutSeconds: Int = 1
+    ) {
+        guard FileManager.default.fileExists(atPath: socketPath) else { return }
+        guard var payload = try? JSONEncoder().encode(HelperIPCRequest(command: .stopMihomo)) else { return }
+        payload.append(0x0A)
+
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return }
+        defer { Darwin.close(fd) }
+
+        var tv = timeval(tv_sec: timeoutSeconds, tv_usec: 0)
+        _ = withUnsafePointer(to: &tv) { ptr in
+            Darwin.setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+        _ = withUnsafePointer(to: &tv) { ptr in
+            Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(socketPath.utf8CString)
+        let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
+        guard pathBytes.count <= maxLen else { return }
+        withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+            for (idx, byte) in pathBytes.enumerated() {
+                buf[idx] = UInt8(bitPattern: byte)
+            }
+        }
+
+        let addrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let connectResult = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+                Darwin.connect(fd, saPtr, addrLen)
+            }
+        }
+        guard connectResult == 0 else { return }
+
+        payload.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return }
+            var totalSent = 0
+            while totalSent < payload.count {
+                let n = Darwin.write(fd, base.advanced(by: totalSent), payload.count - totalSent)
+                if n <= 0 { break }
+                totalSent += n
+            }
+        }
+
+        // Wait briefly for the helper's newline-delimited acknowledgment so stop completes before exit.
+        var readBuf = [UInt8](repeating: 0, count: 512)
+        while true {
+            let n = Darwin.read(fd, &readBuf, readBuf.count)
+            if n <= 0 { break }
+            if readBuf[0..<n].contains(0x0A) { break }
+        }
     }
 
     // MARK: - UDS Transport

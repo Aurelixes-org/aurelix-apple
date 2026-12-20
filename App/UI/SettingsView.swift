@@ -14,16 +14,36 @@ struct SettingsView: View {
 
     @State private var portInput = ""
     @State private var copiedHWID = false
+    @State private var isManagingHelper = false
 
     private let logLevels = ["debug", "info", "warning", "error", "silent"]
+
+    private var appearanceBinding: Binding<VantageAppearancePreference> {
+        Binding(
+            get: { VantageAppearancePreference(rawValue: appearanceRaw) ?? .dark },
+            set: { appearanceRaw = $0.rawValue }
+        )
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if let notice = appStore.lastErrorNotice {
+                    VantageBannerNotice(
+                        icon: "exclamationmark.triangle.fill",
+                        foreground: AurelixTheme.danger,
+                        background: AurelixTheme.dangerBg,
+                        message: i18n.notice(notice),
+                        onDismiss: {
+                            appStore.dismissError()
+                        }
+                    )
+                }
+
                 generalSection
                 tunHelperSection
                 accountAndDeviceSection
-                updatesAndDiagnosticsSection
+                updatesSection
             }
             .padding(22)
         }
@@ -32,50 +52,44 @@ struct SettingsView: View {
             appStore.refreshLaunchAtLoginStatus()
             appStore.refreshHelperStatus()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            appStore.refreshHelperStatus()
+        }
     }
 
-    // MARK: - General & Kernel
+    // MARK: - General
 
     private var generalSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 13) {
             sectionTitle(i18n.text(.settingsGeneralSection))
 
-            settingsRow(
-                title: i18n.text(.settingsLanguageTitle),
-                subtitle: i18n.text(.settingsLanguageSubtitle)
-            ) {
-                Picker("", selection: $i18n.preference) {
-                    ForEach(AppLanguagePreference.allCases) { pref in
-                        Text(i18n.languageName(pref)).tag(pref)
-                    }
+            settingsRow(title: i18n.text(.settingsLanguageTitle)) {
+                VantageSegmentedControl(
+                    options: AppLanguagePreference.allCases,
+                    selection: $i18n.preference,
+                    style: .neutral,
+                    segmentWidth: 74
+                ) { pref in
+                    i18n.languageName(pref)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 240)
             }
 
             rowDivider
 
-            settingsRow(
-                title: i18n.text(.settingsAppearanceTitle),
-                subtitle: i18n.text(.settingsAppearanceSubtitle)
-            ) {
-                Picker("", selection: $appearanceRaw) {
-                    ForEach(VantageAppearancePreference.allCases) { pref in
-                        Text(localizedAppearance(pref)).tag(pref.rawValue)
-                    }
+            settingsRow(title: i18n.text(.settingsAppearanceTitle)) {
+                VantageSegmentedControl(
+                    options: VantageAppearancePreference.allCases,
+                    selection: appearanceBinding,
+                    style: .neutral,
+                    segmentWidth: 74
+                ) { pref in
+                    localizedAppearance(pref)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 240)
             }
 
             rowDivider
 
-            settingsRow(
-                title: i18n.text(.settingsLaunchAtLoginTitle),
-                subtitle: i18n.text(.settingsLaunchAtLoginSubtitle)
-            ) {
+            settingsRow(title: i18n.text(.settingsLaunchAtLoginTitle)) {
                 Toggle("", isOn: Binding(
                     get: { appStore.launchAtLoginEnabled },
                     set: { appStore.setLaunchAtLogin($0) }
@@ -86,13 +100,10 @@ struct SettingsView: View {
 
             rowDivider
 
-            settingsRow(
-                title: i18n.text(.settingsMixedPortTitle),
-                subtitle: i18n.text(.settingsMixedPortSubtitle)
-            ) {
+            settingsRow(title: i18n.text(.settingsMixedPortTitle)) {
                 HStack(spacing: 8) {
                     VantageTextField(placeholder: "7890", text: $portInput)
-                        .frame(width: 88)
+                        .frame(width: 84)
                     Button(i18n.text(.apply)) {
                         if let port = Int(portInput.trimmingCharacters(in: .whitespaces)) {
                             Task { await appStore.setMixedPort(port) }
@@ -105,10 +116,7 @@ struct SettingsView: View {
 
             rowDivider
 
-            settingsRow(
-                title: i18n.text(.settingsAllowLanTitle),
-                subtitle: i18n.text(.settingsAllowLanSubtitle)
-            ) {
+            settingsRow(title: i18n.text(.settingsAllowLanTitle)) {
                 Toggle("", isOn: Binding(
                     get: { appStore.allowLan },
                     set: { newValue in
@@ -121,31 +129,52 @@ struct SettingsView: View {
 
             rowDivider
 
-            settingsRow(
-                title: i18n.text(.settingsLogLevelTitle),
-                subtitle: i18n.text(.settingsLogLevelSubtitle)
-            ) {
-                Picker("", selection: Binding(
-                    get: { appStore.logLevel },
-                    set: { newLevel in
-                        Task { await appStore.setLogLevel(newLevel) }
-                    }
-                )) {
+            settingsRow(title: i18n.text(.settingsLogLevelTitle)) {
+                Menu {
                     ForEach(logLevels, id: \.self) { level in
-                        Text(level.capitalized).tag(level)
+                        Button {
+                            Task { await appStore.setLogLevel(level) }
+                        } label: {
+                            if appStore.logLevel == level {
+                                Label(level.capitalized, systemImage: "checkmark")
+                            } else {
+                                Text(level.capitalized)
+                            }
+                        }
                     }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(appStore.logLevel.capitalized)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(AurelixTheme.ink)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 10))
+                            .foregroundStyle(AurelixTheme.inkMuted)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .background(
+                        AurelixTheme.surfaceControl,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(AurelixTheme.rule, lineWidth: 1)
+                    )
                 }
-                .labelsHidden()
-                .frame(width: 130)
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+                .fixedSize()
             }
         }
         .vantagePanel()
     }
 
-    // MARK: - TUN Mode (Privileged Helper)
+    // MARK: - Enhanced Mode (TUN)
 
     private var tunHelperSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 13) {
             HStack {
                 sectionTitle(i18n.text(.settingsTunSection))
                 Spacer()
@@ -174,35 +203,57 @@ struct SettingsView: View {
             rowDivider
 
             settingsRow(
-                title: i18n.format(.settingsHelperDaemonFormat, HelperConstants.helperBundleIdentifier),
+                title: i18n.text(.settingsHelperDaemonFormat),
                 subtitle: i18n.text(.settingsHelperDaemonSubtitle)
             ) {
                 switch appStore.helperInstallState {
                 case .enabled:
-                    Button(i18n.text(.settingsHelperUninstall)) {
-                        Task { await appStore.uninstallHelper() }
+                    Button {
+                        Task {
+                            isManagingHelper = true
+                            defer { isManagingHelper = false }
+                            await appStore.uninstallHelper()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isManagingHelper {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                            Text(i18n.text(.settingsHelperUninstall))
+                        }
                     }
                     .buttonStyle(VantageDangerButtonStyle(compact: true))
-                case .requiresApproval:
-                    Button(i18n.text(.settingsHelperOpenSystemSettings)) {
-                        appStore.openHelperSystemSettings()
+                    .disabled(isManagingHelper)
+                case .requiresApproval, .notRegistered, .notFound:
+                    Button {
+                        Task {
+                            isManagingHelper = true
+                            defer { isManagingHelper = false }
+                            await appStore.installHelper()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isManagingHelper {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(AurelixTheme.accentInk)
+                            }
+                            Text(i18n.text(.settingsHelperInstall))
+                        }
                     }
                     .buttonStyle(VantagePrimaryButtonStyle(compact: true))
-                case .notRegistered, .notFound:
-                    Button(i18n.text(.settingsHelperInstall)) {
-                        appStore.installHelper()
-                    }
-                    .buttonStyle(VantagePrimaryButtonStyle(compact: true))
+                    .disabled(isManagingHelper)
                 }
             }
         }
         .vantagePanel()
     }
 
-    // MARK: - Account & Device
+    // MARK: - Account & Devices
 
     private var accountAndDeviceSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 13) {
             sectionTitle(i18n.text(.settingsAccountDeviceSection))
 
             if let meta = accountStore.deviceMetadata {
@@ -232,39 +283,10 @@ struct SettingsView: View {
                 }
             }
 
-            if !accountStore.devices.isEmpty {
-                rowDivider
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(i18n.text(.settingsBoundDevicesTitle))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(AurelixTheme.inkSecondary)
-
-                    ForEach(accountStore.devices) { device in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(device.isCurrent ? "\(device.deviceName)\(i18n.text(.settingsThisMacSuffix))" : device.deviceName)
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(AurelixTheme.ink)
-                                Text(i18n.format(.settingsLastSeenFormat, device.lastSeenAt.formatted(date: .abbreviated, time: .shortened)))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(AurelixTheme.inkMuted)
-                            }
-                            Spacer()
-                            if !device.isCurrent {
-                                Button(i18n.text(.revoke)) {
-                                    Task { await accountStore.revokeDevice(device) }
-                                }
-                                .buttonStyle(VantageDangerButtonStyle(compact: true))
-                            }
-                        }
-                    }
-                }
-            }
-
             if accountStore.isAuthenticated {
                 rowDivider
                 HStack {
-                    Text(i18n.format(.settingsSignedInAsFormat, accountStore.accountSummary?.user.email ?? "Account"))
+                    Text(i18n.format(.settingsSignedInAsFormat, accountStore.accountSummary?.user.email ?? ""))
                         .font(.system(size: 12.5))
                         .foregroundStyle(AurelixTheme.inkSecondary)
                     Spacer()
@@ -278,16 +300,13 @@ struct SettingsView: View {
         .vantagePanel()
     }
 
-    // MARK: - Updates & Diagnostics
+    // MARK: - About & Updates
 
-    private var updatesAndDiagnosticsSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+    private var updatesSection: some View {
+        VStack(alignment: .leading, spacing: 13) {
             sectionTitle(i18n.text(.settingsUpdatesSection))
 
-            settingsRow(
-                title: i18n.text(.settingsAutoUpdatesTitle),
-                subtitle: i18n.text(.settingsAutoUpdatesSubtitle)
-            ) {
+            settingsRow(title: i18n.text(.settingsAutoUpdatesTitle)) {
                 Toggle("", isOn: $updater.automaticallyChecksForUpdates)
                     .labelsHidden()
                     .toggleStyle(.switch)
@@ -296,15 +315,9 @@ struct SettingsView: View {
             rowDivider
 
             HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(i18n.format(.settingsVersionFormat, HWIDProvider.defaultAppVersion(), AurelixContractConstants.contractVersion))
-                        .font(.system(size: 12.5, design: .monospaced))
-                        .foregroundStyle(AurelixTheme.ink)
-                    Text("UDS: \(appStore.paths.userSocketPath)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(AurelixTheme.inkMuted)
-                        .textSelection(.enabled)
-                }
+                Text(i18n.format(.settingsVersionFormat, HWIDProvider.defaultAppVersion()))
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .foregroundStyle(AurelixTheme.inkSecondary)
                 Spacer()
                 HStack(spacing: 8) {
                     Button(i18n.text(.settingsCheckUpdates)) {
@@ -318,12 +331,6 @@ struct SettingsView: View {
                     }
                     .buttonStyle(VantageSecondaryButtonStyle(compact: true))
                 }
-            }
-
-            if let status = updater.statusMessage {
-                Text(status)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(AurelixTheme.inkMuted)
             }
         }
         .vantagePanel()
@@ -363,7 +370,7 @@ struct SettingsView: View {
 
     private func settingsRow<Control: View>(
         title: String,
-        subtitle: String,
+        subtitle: String? = nil,
         @ViewBuilder control: () -> Control
     ) -> some View {
         HStack(alignment: .center, spacing: 16) {
@@ -371,9 +378,11 @@ struct SettingsView: View {
                 Text(title)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(AurelixTheme.ink)
-                Text(subtitle)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(AurelixTheme.inkMuted)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(AurelixTheme.inkMuted)
+                }
             }
             Spacer()
             control()

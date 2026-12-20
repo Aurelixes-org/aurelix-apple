@@ -210,6 +210,8 @@ struct MembershipConnectionCodeDTO: Decodable, Sendable {
     let serviceState: MembershipServiceState?
     let rotatedAt: Date?
     let nextRotationAt: Date?
+    let deviceLimit: Int?
+    let boundDeviceCount: Int?
 
     func toDomain() -> SubscriptionPlan {
         SubscriptionPlan(
@@ -228,7 +230,40 @@ struct MembershipConnectionCodeDTO: Decodable, Sendable {
             serviceState: serviceState,
             usage: usage?.toDomain(),
             rotatedAt: rotatedAt,
-            nextRotationAt: nextRotationAt
+            nextRotationAt: nextRotationAt,
+            deviceLimit: deviceLimit,
+            boundDeviceCount: boundDeviceCount
+        )
+    }
+}
+
+/// Mirrors `trafficAccountSchema` in `@aurelix/contracts/src/traffic.ts`.
+struct TrafficAccountEntryDTO: Decodable, Sendable {
+    let operationId: String
+    let kind: String
+    let deltaBytes: String
+    let remainingBytes: String?
+    let createdAt: Date
+
+    func toPurchasePack() -> TrafficPackEntry? {
+        guard kind == "purchase" else { return nil }
+        return TrafficPackEntry(
+            operationId: operationId,
+            deltaBytes: Int64(deltaBytes) ?? 0,
+            remainingBytes: remainingBytes.flatMap(Int64.init) ?? 0,
+            createdAt: createdAt
+        )
+    }
+}
+
+struct TrafficAccountDTO: Decodable, Sendable {
+    let balanceBytes: String
+    let entries: [TrafficAccountEntryDTO]
+
+    func toDomain() -> TrafficAccountSummary {
+        TrafficAccountSummary(
+            balanceBytes: Int64(balanceBytes) ?? 0,
+            entries: entries.compactMap { $0.toPurchasePack() }
         )
     }
 }
@@ -239,19 +274,30 @@ struct ClientAccountSummaryDTO: Decodable, Sendable {
     let subscription: SubscriptionCredentialsDTO?
     let memberships: [MembershipConnectionCodeDTO]
     let deviceLimit: Int?
+    let traffic: TrafficAccountDTO?
 
     func toDomain() -> AccountSummary {
         AccountSummary(
             user: user.toDomain(),
             subscription: subscription?.toDomain(),
             memberships: memberships.map { $0.toDomain() },
-            deviceLimit: deviceLimit
+            deviceLimit: deviceLimit,
+            traffic: traffic?.toDomain()
         )
     }
 }
 
 struct ClientDeviceListDTO: Decodable, Sendable {
     let devices: [ClientDevice]
+}
+
+struct ClientBindDeviceRequestDTO: Encodable, Sendable {
+    let membershipId: String
+    let device: DeviceMetadata
+}
+
+struct ClientBindDeviceResponseDTO: Decodable, Sendable {
+    let device: ClientDevice
 }
 
 struct ClientErrorResponseDTO: Decodable, Sendable {

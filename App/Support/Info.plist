@@ -40,9 +40,13 @@
 		</dict>
 	</array>
 	<key>AURELIX_API_BASE_URL</key>
-	<string>http://localhost:4310</string>
+	<string>https://portal.aurelixes.com</string>
+	<key>AURELIX_REGISTER_URL</key>
+	<string>https://portal.aurelixes.com/register</string>
+	<key>AURELIX_PRICING_URL</key>
+	<string>https://portal.aurelixes.com/pricing</string>
 	<key>SUFeedURL</key>
-	<string>https://releases.aurelixes.link/macos/appcast.xml</string>
+	<string>https://releases.aurelixes.com/macos/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>VYaJWCsa6jOb/HbzrbGa3pfODKCqJw5fN57UG6vuB28=</string>
 	<key>SUEnableAutomaticChecks</key>

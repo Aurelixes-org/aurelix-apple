@@ -1,3 +1,4 @@
+import AurelixShared
 import Foundation
 import SwiftUI
 
@@ -41,6 +42,26 @@ final class I18nStore: ObservableObject {
 
     func format(_ key: I18nKey, _ args: CVarArg...) -> String {
         String(format: text(key), arguments: args)
+    }
+
+    func notice(_ notice: AppNotice) -> String {
+        I18nCatalog.notice(notice, isChinese: isChinese)
+    }
+
+    var locale: Locale {
+        Locale(identifier: isChinese ? "zh_Hans_CN" : "en_US")
+    }
+
+    func formatDate(_ date: Date) -> String {
+        date.formatted(
+            Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale)
+        )
+    }
+
+    func formatDateTime(_ date: Date) -> String {
+        date.formatted(
+            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale)
+        )
     }
 
     func languageName(_ pref: AppLanguagePreference) -> String {

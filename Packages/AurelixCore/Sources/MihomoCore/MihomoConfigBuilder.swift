@@ -83,6 +83,9 @@ public enum MihomoConfigBuilder {
             "external-controller-unix: \"\(options.socketPath)\"",
         ]
 
+        let rawLines = sourceYAML.components(separatedBy: .newlines)
+        let sourceHasDNS = rawLines.contains { extractTopLevelKey(from: $0) == "dns" }
+
         if options.tunEnabled {
             headerLines.append(contentsOf: [
                 "tun:",
@@ -93,11 +96,26 @@ public enum MihomoConfigBuilder {
                 "  strict-route: true",
                 "  dns-hijack:",
                 "    - any:53",
+                "    - tcp://any:53",
             ])
+            if !sourceHasDNS {
+                headerLines.append(contentsOf: [
+                    "dns:",
+                    "  enable: true",
+                    "  ipv6: false",
+                    "  enhanced-mode: fake-ip",
+                    "  fake-ip-range: 198.18.0.1/16",
+                    "  default-nameserver:",
+                    "    - 223.5.5.5",
+                    "    - 119.29.29.29",
+                    "  nameserver:",
+                    "    - https://doh.pub/dns-query",
+                    "    - https://dns.alidns.com/dns-query",
+                ])
+            }
         }
         headerLines.append("")
 
-        let rawLines = sourceYAML.components(separatedBy: .newlines)
         var filteredLines: [String] = []
         filteredLines.reserveCapacity(rawLines.count)
 

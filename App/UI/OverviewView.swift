@@ -1,12 +1,31 @@
+import AppKit
 import AppState
 import AurelixService
 import AurelixShared
 import SwiftUI
 
+private enum PlanCardTab: String, CaseIterable, Identifiable {
+    case plans
+    case trafficPacks
+
+    var id: String { rawValue }
+}
+
 struct OverviewView: View {
     @ObservedObject var appStore: AppStore
     @ObservedObject var accountStore: AccountStore
     @EnvironmentObject private var i18n: I18nStore
+    @AppStorage("aurelix.onboarding.promptedTunHelper") private var hasPromptedTunHelper = false
+
+    @State private var selectedPlanTab: PlanCardTab = .plans
+    @State private var isTogglingConnection = false
+    @State private var isRefreshingAccount = false
+    @State private var syncingPlanId: String?
+    @State private var syncedPlanFeedbackId: String?
+    @State private var showFirstConnectTunPrompt = false
+    @State private var copiedTerminalProxy = false
+    @State private var expandedDevicePlanIDs: Set<String> = []
+    @State private var pendingUnbindDevice: ClientDevice?
 
     var body: some View {
         ScrollView {
@@ -20,12 +39,16 @@ struct OverviewView: View {
                     )
                 }
 
-                if let error = appStore.lastErrorMessage ?? accountStore.lastErrorMessage {
+                if let notice = appStore.lastErrorNotice ?? accountStore.lastErrorNotice {
                     VantageBannerNotice(
                         icon: "exclamationmark.triangle.fill",
                         foreground: AurelixTheme.danger,
                         background: AurelixTheme.dangerBg,
-                        message: error
+                        message: i18n.notice(notice),
+                        onDismiss: {
+                            appStore.dismissError()
+                            accountStore.dismissError()
+                        }
                     )
                 }
 
@@ -34,7 +57,10 @@ struct OverviewView: View {
                         icon: "checkmark.shield.fill",
                         foreground: AurelixTheme.info,
                         background: AurelixTheme.infoBg,
-                        message: i18n.text(.recoveredProxyNotice)
+                        message: i18n.text(.recoveredProxyNotice),
+                        onDismiss: {
+                            appStore.dismissRecoveredProxyNotice()
+                        }
                     )
                 }
 
@@ -44,9 +70,58 @@ struct OverviewView: View {
             }
             .padding(22)
         }
+        .alert(i18n.text(.tunPromptTitle), isPresented: $showFirstConnectTunPrompt) {
+            Button(i18n.text(.tunPromptInstallAndConnect)) {
+                hasPromptedTunHelper = true
+                Task {
+                    isTogglingConnection = true
+                    defer { isTogglingConnection = false }
+                    await appStore.installHelper()
+                    await appStore.setSystemProxyEnabled(true)
+                    if appStore.tunHelperInstalled {
+                        await appStore.setTunModeEnabled(true)
+                    }
+                }
+            }
+            Button(i18n.text(.tunPromptUseSystemProxy), role: .cancel) {
+                hasPromptedTunHelper = true
+                Task {
+                    isTogglingConnection = true
+                    defer { isTogglingConnection = false }
+                    await appStore.setSystemProxyEnabled(true)
+                }
+            }
+        } message: {
+            Text(i18n.text(.tunPromptMessage))
+        }
+        .alert(
+            i18n.text(.unbindCurrentConfirmTitle),
+            isPresented: Binding(
+                get: { pendingUnbindDevice != nil },
+                set: { if !$0 { pendingUnbindDevice = nil } }
+            )
+        ) {
+            Button(i18n.text(.unbindCurrentDevice), role: .destructive) {
+                if let device = pendingUnbindDevice {
+                    pendingUnbindDevice = nil
+                    Task { await appStore.unbindDevice(device) }
+                }
+            }
+            Button(i18n.text(.cancel), role: .cancel) {
+                pendingUnbindDevice = nil
+            }
+        } message: {
+            Text(i18n.text(.unbindCurrentConfirmMessage))
+        }
     }
 
     // MARK: - Hero Connection Card
+
+    private var isConnectionBusy: Bool {
+        isTogglingConnection
+            || appStore.lifecycleState == .starting
+            || appStore.lifecycleState == .stopping
+    }
 
     private var connectionHeroCard: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -69,37 +144,80 @@ struct OverviewView: View {
                             .font(.system(size: 18, weight: .regular))
                             .foregroundStyle(AurelixTheme.ink)
 
+                        let isBusyTransition = isTogglingConnection
+                            || appStore.lifecycleState == .starting
+                            || appStore.lifecycleState == .stopping
                         VantageStatusPill(
-                            text: appStore.lifecycleState.isRunning
-                                ? i18n.text(.overviewOnlineBadge)
-                                : i18n.text(.overviewIdleBadge),
-                            foreground: appStore.lifecycleState.isRunning ? AurelixTheme.success : AurelixTheme.inkMuted,
-                            background: appStore.lifecycleState.isRunning ? AurelixTheme.successBg : AurelixTheme.surfaceElevated,
-                            dotColor: appStore.lifecycleState.isRunning ? AurelixTheme.success : AurelixTheme.inkMuted
+                            text: isBusyTransition
+                                ? (appStore.systemProxyEnabled ? i18n.text(.lifecycleStopping) : i18n.text(.lifecycleStarting))
+                                : (isProtected ? i18n.text(.overviewOnlineBadge) : i18n.text(.overviewIdleBadge)),
+                            foreground: isBusyTransition
+                                ? AurelixTheme.warning
+                                : (isProtected ? AurelixTheme.success : AurelixTheme.inkMuted),
+                            background: isBusyTransition
+                                ? AurelixTheme.warningBg
+                                : (isProtected ? AurelixTheme.successBg : AurelixTheme.surfaceElevated),
+                            dotColor: isBusyTransition
+                                ? AurelixTheme.warning
+                                : (isProtected ? AurelixTheme.success : AurelixTheme.inkMuted)
                         )
                     }
 
-                    Text("\(localizedLifecycleStatus)  •  127.0.0.1:\(String(appStore.mixedPort))")
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(AurelixTheme.inkMuted)
+                    OverviewActiveNodeSubtitle(
+                        proxyStore: appStore.proxyStore,
+                        proxyMode: appStore.proxyMode
+                    )
                 }
 
                 Spacer()
 
-                if appStore.systemProxyEnabled {
+                if isProtected {
                     Button {
-                        Task { await appStore.toggleQuickConnect() }
+                        Task {
+                            isTogglingConnection = true
+                            defer { isTogglingConnection = false }
+                            await appStore.toggleQuickConnect()
+                        }
                     } label: {
-                        Label(i18n.text(.overviewDisconnect), systemImage: "stop.fill")
+                        HStack(spacing: 6) {
+                            if isConnectionBusy {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text(i18n.text(.lifecycleStopping))
+                            } else {
+                                Image(systemName: "stop.fill")
+                                Text(i18n.text(.overviewDisconnect))
+                            }
+                        }
                     }
                     .buttonStyle(VantageDangerButtonStyle())
+                    .disabled(isConnectionBusy)
                 } else {
                     Button {
-                        Task { await appStore.toggleQuickConnect() }
+                        appStore.refreshHelperStatus()
+                        if !appStore.tunHelperInstalled && !hasPromptedTunHelper {
+                            showFirstConnectTunPrompt = true
+                        } else {
+                            Task {
+                                isTogglingConnection = true
+                                defer { isTogglingConnection = false }
+                                await appStore.toggleQuickConnect()
+                            }
+                        }
                     } label: {
-                        Label(i18n.text(.overviewConnect), systemImage: "play.fill")
+                        HStack(spacing: 6) {
+                            if isConnectionBusy {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text(i18n.text(.lifecycleStarting))
+                            } else {
+                                Image(systemName: "play.fill")
+                                Text(i18n.text(.overviewConnect))
+                            }
+                        }
                     }
                     .buttonStyle(VantagePrimaryButtonStyle())
+                    .disabled(isConnectionBusy)
                 }
             }
 
@@ -108,32 +226,76 @@ struct OverviewView: View {
                 .frame(height: 1)
 
             HStack(spacing: 16) {
-                HStack(spacing: 3) {
-                    ForEach(ProxyMode.allCases) { mode in
-                        let selected = appStore.proxyMode == mode
-                        Button {
-                            Task { await appStore.setProxyMode(mode) }
-                        } label: {
-                            Text(localizedProxyMode(mode))
-                                .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? AurelixTheme.accentInk : AurelixTheme.inkSecondary)
-                                .padding(.horizontal, 13)
-                                .frame(height: 26)
-                                .background(
-                                    selected ? AurelixTheme.accent : Color.clear,
-                                    in: Capsule()
-                                )
+                VantageSegmentedControl(
+                    options: ProxyMode.allCases,
+                    selection: Binding(
+                        get: { appStore.proxyMode },
+                        set: { newMode in
+                            Task { await appStore.setProxyMode(newMode) }
                         }
-                        .buttonStyle(.plain)
-                    }
+                    )
+                ) { mode in
+                    localizedProxyMode(mode)
                 }
-                .padding(3)
-                .background(AurelixTheme.surfaceControl, in: Capsule())
-                .overlay(Capsule().strokeBorder(AurelixTheme.rule, lineWidth: 1))
 
                 Spacer()
 
                 OverviewTrafficBadge(trafficStore: appStore.trafficStore)
+            }
+
+            Rectangle()
+                .fill(AurelixTheme.rule)
+                .frame(height: 1)
+
+            // Independent System Proxy & TUN Mode quick controls + Terminal Proxy command copy
+            HStack(spacing: 12) {
+                heroToggleChip(
+                    title: i18n.text(.overviewSystemProxyLabel),
+                    isOn: Binding(
+                        get: { appStore.systemProxyEnabled },
+                        set: { enabled in
+                            Task {
+                                isTogglingConnection = true
+                                defer { isTogglingConnection = false }
+                                await appStore.setSystemProxyEnabled(enabled)
+                            }
+                        }
+                    ),
+                    disabled: isConnectionBusy
+                )
+
+                heroToggleChip(
+                    title: i18n.text(.overviewTunModeLabel),
+                    isOn: Binding(
+                        get: { appStore.tunModeEnabled },
+                        set: { enabled in
+                            Task {
+                                isTogglingConnection = true
+                                defer { isTogglingConnection = false }
+                                if enabled && !appStore.tunHelperInstalled {
+                                    await appStore.installHelper()
+                                    guard appStore.tunHelperInstalled else { return }
+                                }
+                                await appStore.setTunModeEnabled(enabled)
+                            }
+                        }
+                    ),
+                    disabled: isConnectionBusy
+                )
+
+                Spacer()
+
+                Button {
+                    copyTerminalProxyCommand()
+                } label: {
+                    Label(
+                        copiedTerminalProxy
+                            ? i18n.text(.overviewTerminalProxyCopied)
+                            : i18n.text(.overviewTerminalProxyCopy),
+                        systemImage: copiedTerminalProxy ? "checkmark" : "terminal"
+                    )
+                }
+                .buttonStyle(VantageSecondaryButtonStyle(compact: true))
             }
         }
         .vantagePanel()
@@ -152,12 +314,28 @@ struct OverviewView: View {
                 Spacer()
 
                 Button {
-                    Task { await accountStore.refreshAccountAndDevices() }
+                    Task {
+                        isRefreshingAccount = true
+                        defer { isRefreshingAccount = false }
+                        let refreshed = await accountStore.refreshAccountAndDevices()
+                        if refreshed {
+                            await appStore.evaluateActiveConnectionPolicyNow()
+                        }
+                    }
                 } label: {
-                    Label(i18n.text(.refresh), systemImage: "arrow.clockwise")
+                    HStack(spacing: 6) {
+                        if isRefreshingAccount {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(i18n.text(.refreshing))
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                            Text(i18n.text(.refresh))
+                        }
+                    }
                 }
                 .buttonStyle(VantageSecondaryButtonStyle(compact: true))
-                .disabled(accountStore.isBusy)
+                .disabled(accountStore.isBusy || isRefreshingAccount)
             }
 
             if let summary = accountStore.accountSummary {
@@ -210,7 +388,7 @@ struct OverviewView: View {
                     if let nextRotation = summary.subscription?.nextRotationAt {
                         accountMetricItem(
                             label: i18n.text(.accountNextRotation),
-                            value: nextRotation.formatted(date: .abbreviated, time: .omitted)
+                            value: i18n.formatDate(nextRotation)
                         )
                     }
                 }
@@ -230,42 +408,188 @@ struct OverviewView: View {
     // MARK: - Standalone Plan Card
 
     private var planCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text(i18n.text(.planSectionTitle))
-                    .font(.system(size: 11, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundStyle(AurelixTheme.inkMuted)
+        let activeMemberships = (accountStore.accountSummary?.memberships ?? []).filter(\.isActive)
+        let trafficPacks = accountStore.trafficAccount?.entries ?? []
+        let trafficBalance = accountStore.trafficAccount?.balanceBytes ?? 0
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                VantageSegmentedControl(
+                    options: PlanCardTab.allCases,
+                    selection: $selectedPlanTab
+                ) { tab in
+                    switch tab {
+                    case .plans:
+                        return "\(i18n.text(.planTabPlans)) (\(activeMemberships.count))"
+                    case .trafficPacks:
+                        if accountStore.trafficAccount != nil {
+                            return "\(i18n.text(.planTabTrafficPacks)) (\(trafficPacks.count))"
+                        }
+                        return i18n.text(.planTabTrafficPacks)
+                    }
+                }
 
                 Spacer()
 
-                if let count = accountStore.accountSummary?.memberships.count, count > 0 {
-                    Text(i18n.format(.planCountFormat, count))
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(AurelixTheme.inkMuted)
+                if selectedPlanTab == .trafficPacks {
+                    if trafficBalance > 0 {
+                        VantageStatusPill(
+                            text: i18n.format(.trafficPackTotalRemainingFormat, ByteCountDisplayFormatter.formatBytes(trafficBalance)),
+                            foreground: AurelixTheme.accentText,
+                            background: AurelixTheme.accent.opacity(0.16)
+                        )
+                    }
+                    if !trafficPacks.isEmpty {
+                        Button {
+                            openPricingPage()
+                        } label: {
+                            Label(i18n.text(.trafficPackBuyAction), systemImage: "arrow.up.right")
+                        }
+                        .buttonStyle(VantageSecondaryButtonStyle(compact: true))
+                    }
+                } else if !activeMemberships.isEmpty {
+                    Button {
+                        openPricingPage()
+                    } label: {
+                        Label(i18n.text(.planBuyAction), systemImage: "arrow.up.right")
+                    }
+                    .buttonStyle(VantageSecondaryButtonStyle(compact: true))
                 }
             }
 
-            let memberships = accountStore.accountSummary?.memberships ?? []
-            if memberships.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(i18n.text(.planEmptyTitle))
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(AurelixTheme.ink)
-                    Text(i18n.text(.planEmptySubtitle))
-                        .font(.system(size: 12))
-                        .foregroundStyle(AurelixTheme.inkMuted)
+            switch selectedPlanTab {
+            case .plans:
+                if activeMemberships.isEmpty {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(i18n.text(.planEmptyTitle))
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(AurelixTheme.ink)
+                            Text(i18n.text(.planEmptySubtitle))
+                                .font(.system(size: 12))
+                                .foregroundStyle(AurelixTheme.inkMuted)
+                        }
+                        Spacer()
+                        Button {
+                            openPricingPage()
+                        } label: {
+                            Label(i18n.text(.planBuyAction), systemImage: "arrow.up.right")
+                        }
+                        .buttonStyle(VantagePrimaryButtonStyle(compact: true))
+                    }
+                    .padding(.vertical, 4)
+                } else {
+                    VStack(spacing: 12) {
+                        ForEach(activeMemberships) { plan in
+                            planRowView(plan)
+                        }
+                    }
                 }
-                .padding(.vertical, 4)
-            } else {
-                VStack(spacing: 12) {
-                    ForEach(memberships) { plan in
-                        planRowView(plan)
+
+            case .trafficPacks:
+                if trafficPacks.isEmpty {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(i18n.text(.trafficPackEmptyTitle))
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(AurelixTheme.ink)
+                            Text(i18n.text(.trafficPackEmptySubtitle))
+                                .font(.system(size: 12))
+                                .foregroundStyle(AurelixTheme.inkMuted)
+                        }
+                        Spacer()
+                        Button {
+                            openPricingPage()
+                        } label: {
+                            Label(i18n.text(.trafficPackBuyAction), systemImage: "arrow.up.right")
+                        }
+                        .buttonStyle(VantagePrimaryButtonStyle(compact: true))
+                    }
+                    .padding(.vertical, 4)
+                } else {
+                    VStack(spacing: 10) {
+                        ForEach(trafficPacks) { pack in
+                            trafficPackRowView(pack)
+                        }
                     }
                 }
             }
         }
         .vantagePanel()
+    }
+
+    private func trafficPackRowView(_ pack: TrafficPackEntry) -> some View {
+        let isAvailable = pack.remainingBytes > 0
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(i18n.format(.trafficPackItemTitleFormat, ByteCountDisplayFormatter.formatBytes(pack.deltaBytes)))
+                            .font(.system(size: 14.5, weight: .medium))
+                            .foregroundStyle(AurelixTheme.ink)
+
+                        VantageStatusPill(
+                            text: isAvailable
+                                ? i18n.text(.trafficPackAvailableBadge)
+                                : i18n.text(.trafficPackDepletedBadge),
+                            foreground: isAvailable ? AurelixTheme.success : AurelixTheme.inkMuted,
+                            background: isAvailable ? AurelixTheme.successBg : AurelixTheme.surfaceControl
+                        )
+                    }
+
+                    Text("\(i18n.text(.trafficPackPurchasedPrefix)): \(i18n.formatDateTime(pack.createdAt))")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(AurelixTheme.inkSecondary)
+                }
+
+                Spacer()
+
+                Text(i18n.format(.planRemainingFormat, ByteCountDisplayFormatter.formatBytes(pack.remainingBytes)))
+                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(isAvailable ? AurelixTheme.accentText : AurelixTheme.inkMuted)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(AurelixTheme.surfaceControl)
+                        Capsule()
+                            .fill(
+                                !isAvailable
+                                    ? AurelixTheme.ruleStrong
+                                    : (pack.usageFraction > 0.85 ? AurelixTheme.warning : AurelixTheme.accent)
+                            )
+                            .frame(width: pack.usedBytes > 0 ? max(6, geo.size.width * pack.usageFraction) : 0)
+                    }
+                }
+                .frame(height: 6)
+
+                HStack {
+                    Text(
+                        i18n.format(
+                            .planUsedFormat,
+                            ByteCountDisplayFormatter.formatBytes(pack.usedBytes),
+                            ByteCountDisplayFormatter.formatBytes(pack.deltaBytes)
+                        )
+                    )
+                    .monospacedDigit()
+                    Spacer()
+                    Text(i18n.format(.planRemainingFormat, ByteCountDisplayFormatter.formatBytes(pack.remainingBytes)))
+                        .monospacedDigit()
+                }
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(AurelixTheme.inkMuted)
+            }
+        }
+        .padding(14)
+        .background(AurelixTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: AurelixTheme.cardRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: AurelixTheme.cardRadius, style: .continuous)
+                .strokeBorder(AurelixTheme.rule, lineWidth: 1)
+        )
     }
 
     private func planRowView(_ plan: SubscriptionPlan) -> some View {
@@ -299,8 +623,8 @@ struct OverviewView: View {
                         if isSyncedActive {
                             VantageStatusPill(
                                 text: i18n.text(.planSyncedBadge),
-                                foreground: AurelixTheme.accent,
-                                background: AurelixTheme.accent.opacity(0.10)
+                                foreground: AurelixTheme.accentText,
+                                background: AurelixTheme.accent.opacity(0.18)
                             )
                         }
                     }
@@ -316,10 +640,10 @@ struct OverviewView: View {
                         }
                         Text("•")
                             .foregroundStyle(AurelixTheme.ruleStrong)
-                        Text("\(i18n.text(.planStartPrefix)): \(plan.startsAt.formatted(date: .abbreviated, time: .omitted))")
+                        Text("\(i18n.text(.planStartPrefix)): \(i18n.formatDate(plan.startsAt))")
                         Text("•")
                             .foregroundStyle(AurelixTheme.ruleStrong)
-                        Text("\(i18n.text(.planExpiresPrefix)): \(plan.expiresAt.formatted(date: .abbreviated, time: .omitted))")
+                        Text("\(i18n.text(.planExpiresPrefix)): \(i18n.formatDate(plan.expiresAt))")
                     }
                     .font(.system(size: 11.5))
                     .foregroundStyle(AurelixTheme.inkSecondary)
@@ -327,18 +651,40 @@ struct OverviewView: View {
 
                 Spacer()
 
+                let isSyncingThisPlan = syncingPlanId == plan.membershipId
+                let didJustSyncThisPlan = syncedPlanFeedbackId == plan.membershipId
                 Button {
-                    Task { await accountStore.syncMembershipSubscription(plan) }
+                    Task {
+                        syncingPlanId = plan.membershipId
+                        syncedPlanFeedbackId = nil
+                        await accountStore.syncMembershipSubscription(plan)
+                        let succeeded = accountStore.lastErrorNotice == nil
+                        syncingPlanId = nil
+                        if succeeded {
+                            syncedPlanFeedbackId = plan.membershipId
+                            try? await Task.sleep(for: .seconds(1.8))
+                            if syncedPlanFeedbackId == plan.membershipId {
+                                syncedPlanFeedbackId = nil
+                            }
+                        }
+                    }
                 } label: {
-                    Label(
-                        isSyncedActive
-                            ? i18n.text(.planResyncConfig)
-                            : i18n.text(.planSyncAndApply),
-                        systemImage: "arrow.triangle.2.circlepath"
-                    )
+                    HStack(spacing: 6) {
+                        if isSyncingThisPlan {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(i18n.text(.planSyncing))
+                        } else if didJustSyncThisPlan {
+                            Image(systemName: "checkmark")
+                            Text(i18n.text(.planSyncDone))
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                            Text(isSyncedActive ? i18n.text(.planResyncConfig) : i18n.text(.planSyncAndApply))
+                        }
+                    }
                 }
                 .buttonStyle(VantagePrimaryButtonStyle(compact: true))
-                .disabled(accountStore.isBusy)
+                .disabled(accountStore.isBusy || syncingPlanId != nil)
             }
 
             if let quota {
@@ -377,8 +723,30 @@ struct OverviewView: View {
                     }
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(AurelixTheme.inkMuted)
+
+                    if quota.used > quota.total {
+                        let overage = quota.used - quota.total
+                        let hasTrafficPacks = !(accountStore.trafficAccount?.entries.isEmpty ?? true)
+                            || (accountStore.trafficAccount?.balanceBytes ?? 0) > 0
+                        HStack(spacing: 6) {
+                            Image(systemName: "bolt.batteryblock.fill")
+                                .font(.system(size: 11))
+                            Text(
+                                i18n.format(
+                                    hasTrafficPacks ? .planOverageTrafficPackFormat : .planOverageBaseFormat,
+                                    ByteCountDisplayFormatter.formatBytes(overage)
+                                )
+                            )
+                            .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .foregroundStyle(AurelixTheme.warning)
+                        .padding(.top, 2)
+                    }
                 }
             }
+
+            // Per-plan bound devices toggle & inline management panel
+            planDevicesSection(for: plan)
         }
         .padding(14)
         .background(AurelixTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: AurelixTheme.cardRadius, style: .continuous))
@@ -388,7 +756,173 @@ struct OverviewView: View {
         )
     }
 
+    // MARK: - Per-Plan Device Management
+
+    @ViewBuilder
+    private func planDevicesSection(for plan: SubscriptionPlan) -> some View {
+        let planDevices = accountStore.devices(for: plan.membershipId)
+        let boundCount = plan.boundDeviceCount ?? planDevices.count
+        let effectiveLimit: Int? = {
+            if let planLimit = plan.effectiveDeviceLimit { return planLimit }
+            if let acctLimit = accountStore.accountSummary?.deviceLimit, acctLimit > 0 { return acctLimit }
+            return nil
+        }()
+        let isExpanded = expandedDevicePlanIDs.contains(plan.membershipId)
+        let isAtLimit = effectiveLimit.map { boundCount >= $0 } ?? false
+
+        VStack(alignment: .leading, spacing: 8) {
+            Rectangle()
+                .fill(AurelixTheme.rule)
+                .frame(height: 1)
+
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        if isExpanded {
+                            expandedDevicePlanIDs.remove(plan.membershipId)
+                        } else {
+                            expandedDevicePlanIDs.insert(plan.membershipId)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "laptopcomputer.and.iphone")
+                            .font(.system(size: 11))
+                        Text(
+                            effectiveLimit.map { i18n.format(.planDevicesLimitFormat, boundCount, $0) }
+                                ?? i18n.format(.planDevicesUnlimitedFormat, boundCount)
+                        )
+                        .font(.system(size: 11.5, weight: .medium))
+                        .monospacedDigit()
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                    .foregroundStyle(isAtLimit ? AurelixTheme.warning : AurelixTheme.inkSecondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+            }
+
+            if isExpanded {
+                if planDevices.isEmpty {
+                    Text(i18n.text(.planDevicesEmpty))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(AurelixTheme.inkMuted)
+                        .padding(.top, 2)
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(planDevices) { device in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(device.deviceName)
+                                            .font(.system(size: 12, weight: device.isCurrent ? .medium : .regular))
+                                            .foregroundStyle(AurelixTheme.ink)
+                                        if device.isCurrent {
+                                            VantageStatusPill(
+                                                text: i18n.isChinese ? "本机" : "This Mac",
+                                                foreground: AurelixTheme.accentText,
+                                                background: AurelixTheme.accent.opacity(0.16)
+                                            )
+                                        }
+                                    }
+                                    Text(i18n.format(.settingsLastSeenFormat, i18n.formatDateTime(device.lastSeenAt)))
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(AurelixTheme.inkMuted)
+                                }
+
+                                Spacer()
+
+                                Button(device.isCurrent ? i18n.text(.unbindCurrentDevice) : i18n.text(.unbindDevice)) {
+                                    if device.isCurrent {
+                                        pendingUnbindDevice = device
+                                    } else {
+                                        Task { await appStore.unbindDevice(device) }
+                                    }
+                                }
+                                .buttonStyle(VantageDangerButtonStyle(compact: true))
+                                .disabled(accountStore.isBusy)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(AurelixTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(AurelixTheme.rule, lineWidth: 1)
+                            )
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+    }
+
     // MARK: - Helpers
+
+    private func heroToggleChip(
+        title: String,
+        isOn: Binding<Bool>,
+        disabled: Bool
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(isOn.wrappedValue ? AurelixTheme.ink : AurelixTheme.inkSecondary)
+
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(disabled)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background(
+            isOn.wrappedValue ? AurelixTheme.accent.opacity(0.12) : AurelixTheme.surfaceControl,
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(
+                    isOn.wrappedValue ? AurelixTheme.accentText.opacity(0.35) : AurelixTheme.rule,
+                    lineWidth: 1
+                )
+        )
+    }
+
+    private var pricingURL: URL {
+        if let env = ProcessInfo.processInfo.environment["AURELIX_PRICING_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !env.isEmpty,
+           let url = URL(string: env) {
+            return url
+        }
+        if let plist = Bundle.main.object(forInfoDictionaryKey: "AURELIX_PRICING_URL") as? String {
+            let trimmed = plist.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, let url = URL(string: trimmed) {
+                return url
+            }
+        }
+        return URL(string: "https://portal.aurelixes.com/pricing")!
+    }
+
+    private func openPricingPage() {
+        NSWorkspace.shared.open(pricingURL)
+    }
+
+    private func copyTerminalProxyCommand() {
+        let port = appStore.mixedPort
+        let cmd = "export https_proxy=http://127.0.0.1:\(port) http_proxy=http://127.0.0.1:\(port) all_proxy=socks5://127.0.0.1:\(port)"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(cmd, forType: .string)
+        copiedTerminalProxy = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            copiedTerminalProxy = false
+        }
+    }
 
     private func accountMetricItem(label: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -444,9 +978,8 @@ struct OverviewView: View {
             return i18n.text(.lifecycleStopped)
         case .starting:
             return i18n.text(.lifecycleStarting)
-        case .running(let mode, let version):
-            let modeLabel = mode == .privileged ? i18n.text(.execModePrivileged) : i18n.text(.execModeUser)
-            return i18n.format(.lifecycleRunningFormat, modeLabel, version)
+        case .running:
+            return i18n.text(.lifecycleRunningFormat)
         case .reloading:
             return i18n.text(.lifecycleReloading)
         case .stopping:
@@ -508,6 +1041,38 @@ struct OverviewView: View {
 }
 
 /// Isolated 1Hz traffic reader so OverviewView itself doesn't re-render every second.
+private struct OverviewActiveNodeSubtitle: View {
+    @ObservedObject var proxyStore: ProxyStore
+    let proxyMode: ProxyMode
+    @EnvironmentObject private var i18n: I18nStore
+
+    var body: some View {
+        Text(displayText)
+            .font(.system(size: 12.5))
+            .foregroundStyle(AurelixTheme.inkSecondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    private var displayText: String {
+        if proxyMode == .direct {
+            return i18n.text(.overviewDirectModeSubtitle)
+        }
+        guard let primaryGroup = proxyStore.groups.first,
+              let selected = primaryGroup.now,
+              !selected.isEmpty else {
+            return i18n.text(.overviewNoNodeSelected)
+        }
+        if let selectedNode = proxyStore.nodesByName[selected],
+           selectedNode.isGroup,
+           let leaf = selectedNode.now,
+           !leaf.isEmpty {
+            return "\(selected) · \(ProxyRegionFlag.displayName(for: leaf))"
+        }
+        return ProxyRegionFlag.displayName(for: selected)
+    }
+}
+
 private struct OverviewTrafficBadge: View {
     @ObservedObject var trafficStore: TrafficStore
 
@@ -523,7 +1088,7 @@ private struct OverviewTrafficBadge: View {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(AurelixTheme.accent)
+                    .foregroundStyle(AurelixTheme.accentText)
                 Text(trafficStore.formattedUpload)
                     .foregroundStyle(AurelixTheme.ink)
             }

@@ -10,12 +10,25 @@ public final class AccountStore: ObservableObject {
     @Published public private(set) var isAuthenticated = false
     @Published public private(set) var isBusy = false
     @Published public private(set) var accountSummary: AccountSummary?
+    @Published public private(set) var trafficAccount: TrafficAccountSummary?
     @Published public private(set) var devices: [ClientDevice] = []
     @Published public private(set) var deviceMetadata: DeviceMetadata?
     @Published public private(set) var profiles: [StoredProfile] = []
     @Published public private(set) var activeProfile: StoredProfile?
     @Published public private(set) var upgradeRequiredMessage: String?
-    @Published public private(set) var lastErrorMessage: String?
+    @Published public private(set) var lastErrorNotice: AppNotice? {
+        didSet {
+            errorDismissTask?.cancel()
+            guard let notice = lastErrorNotice else { return }
+            errorDismissTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                if self?.lastErrorNotice == notice {
+                    self?.lastErrorNotice = nil
+                }
+            }
+        }
+    }
 
     public let profileManager: ProfileManager
 
@@ -28,6 +41,12 @@ public final class AccountStore: ObservableObject {
     private let api: AurelixAPIProtocol
     private let authManager: AuthSessionManager
     private let oauthRunner = OAuthWebAuthSessionRunner()
+    private var hourlySyncTask: Task<Void, Never>?
+    private var errorDismissTask: Task<Void, Never>?
+    public private(set) var lastAccountRefreshAt: Date?
+
+    /// Automatic subscription refresh interval (1 hour).
+    public static let autoSyncIntervalSeconds: TimeInterval = 3600
 
     public init(
         paths: AppPaths = .default,
@@ -50,6 +69,10 @@ public final class AccountStore: ObservableObject {
         )
     }
 
+    public func dismissError() {
+        lastErrorNotice = nil
+    }
+
     public func bootstrap() async {
         deviceMetadata = try? hwidProvider.deviceMetadata()
         await refreshProfileList()
@@ -58,9 +81,11 @@ public final class AccountStore: ObservableObject {
             if try await authManager.restoreSession() != nil {
                 isAuthenticated = true
                 await refreshAccountAndDevices()
+                await syncPrimaryIfNeeded()
+                startHourlyAutoSync()
             }
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorNotice = AppNoticeMapper.map(error)
         }
     }
 
@@ -69,6 +94,8 @@ public final class AccountStore: ObservableObject {
             _ = try await self.authManager.loginWithPassword(email: email, password: password)
             self.isAuthenticated = true
             await self.refreshAccountAndDevices()
+            await self.syncPrimaryIfNeeded()
+            self.startHourlyAutoSync()
         }
     }
 
@@ -79,6 +106,8 @@ public final class AccountStore: ObservableObject {
             _ = try await self.authManager.completeOAuthCallback(url: callbackURL, expectedPKCE: pkce)
             self.isAuthenticated = true
             await self.refreshAccountAndDevices()
+            await self.syncPrimaryIfNeeded()
+            self.startHourlyAutoSync()
         }
     }
 
@@ -88,22 +117,29 @@ public final class AccountStore: ObservableObject {
             _ = try await self.authManager.completeOAuthCallback(url: url)
             self.isAuthenticated = true
             await self.refreshAccountAndDevices()
+            await self.syncPrimaryIfNeeded()
+            self.startHourlyAutoSync()
         }
     }
 
     public func signOut() async {
+        stopHourlyAutoSync()
         isBusy = true
         defer { isBusy = false }
         await authManager.logout()
         isAuthenticated = false
         accountSummary = nil
+        trafficAccount = nil
         devices = []
-        lastErrorMessage = nil
+        lastErrorNotice = nil
     }
 
-    public func refreshAccountAndDevices() async {
-        guard isAuthenticated else { return }
-        lastErrorMessage = nil
+    @discardableResult
+    public func refreshAccountAndDevices(silent: Bool = false) async -> Bool {
+        guard isAuthenticated else { return false }
+        if !silent {
+            lastErrorNotice = nil
+        }
         do {
             let token = try await authManager.validAccessToken()
             async let summaryTask = api.fetchAccountSummary(accessToken: token)
@@ -112,21 +148,97 @@ public final class AccountStore: ObservableObject {
             let (summary, deviceList) = try await (summaryTask, devicesTask)
             accountSummary = summary
             devices = deviceList
+            lastAccountRefreshAt = Date()
+
+            if let embeddedTraffic = summary.traffic {
+                trafficAccount = embeddedTraffic
+            } else {
+                trafficAccount = try? await api.fetchTrafficAccount(accessToken: token)
+            }
+            return true
         } catch {
-            handleServiceError(error)
+            if silent {
+                // Only surface hard session/upgrade errors during silent background checks;
+                // ignore transient network glitches so we never falsely disconnect the user.
+                if let svcErr = error as? AurelixServiceError {
+                    switch svcErr {
+                    case .clientUpgradeRequired, .unauthorized, .tokenReuseDetected:
+                        handleServiceError(svcErr)
+                    default:
+                        break
+                    }
+                }
+            } else {
+                handleServiceError(error)
+            }
+            return false
         }
     }
 
+    /// Returns the currently synced active membership, falling back to the primary active membership.
+    public var activeMembershipPlan: SubscriptionPlan? {
+        let activePlans = (accountSummary?.memberships ?? []).filter(\.isActive)
+        if case .membership(let activeID) = activeProfile?.source,
+           let matched = activePlans.first(where: { $0.membershipId == activeID }) {
+            return matched
+        }
+        return activePlans.first
+    }
+
+    /// Returns bound devices strictly scoped to a specific membership.
+    /// Legacy account-level records (`membershipId == nil`) are excluded so a remote
+    /// per-plan device kick is never masked by an older login-level record.
+    public func devices(for membershipId: String) -> [ClientDevice] {
+        devices.filter { $0.membershipId == membershipId }
+    }
+
+    /// Returns localized plan name for a membership ID if present in `accountSummary`.
+    public func planName(for membershipId: String?, isChinese: Bool) -> String? {
+        guard let membershipId,
+              let plan = accountSummary?.memberships.first(where: { $0.membershipId == membershipId }) else {
+            return nil
+        }
+        if !isChinese, let en = plan.planNameEn, !en.isEmpty {
+            return en
+        }
+        return plan.planName
+    }
+
+    /// Binds this Mac's HWID to `membershipId` via `POST /v1/client/devices` (idempotent if already bound).
+    @discardableResult
+    public func bindCurrentDevice(to membershipId: String) async throws -> ClientDevice {
+        let token = try await authManager.validAccessToken()
+        let meta = try deviceMetadata ?? hwidProvider.deviceMetadata()
+        deviceMetadata = meta
+        let bound = try await api.bindDevice(
+            membershipId: membershipId,
+            device: meta,
+            accessToken: token
+        )
+        // Deduplicate both by record ID and by (hwid, membershipId) so a remotely kicked
+        // old record is never left alongside the newly bound record.
+        devices.removeAll { existing in
+            existing.id == bound.id
+                || (existing.hwid == bound.hwid && existing.membershipId == bound.membershipId)
+        }
+        devices.insert(bound, at: 0)
+        return bound
+    }
+
+    /// Unbinds a device slot without revoking the user's login session.
     public func revokeDevice(_ device: ClientDevice) async {
         guard isAuthenticated else { return }
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         do {
             let token = try await authManager.validAccessToken()
             try await api.revokeDevice(deviceId: device.id, accessToken: token)
             devices.removeAll { $0.id == device.id }
-            if device.isCurrent {
-                await signOut()
-            }
+            _ = await refreshAccountAndDevices(silent: true)
+        } catch AurelixServiceError.httpError(let statusCode, let code, _)
+            where statusCode == 404 || code == "DEVICE_NOT_FOUND" {
+            // Idempotent: device was already unbound remotely.
+            devices.removeAll { $0.id == device.id }
+            _ = await refreshAccountAndDevices(silent: true)
         } catch {
             handleServiceError(error)
         }
@@ -134,11 +246,11 @@ public final class AccountStore: ObservableObject {
 
     public func syncPrimaryMembershipSubscription(forceRefresh: Bool = false) async {
         guard isAuthenticated else {
-            lastErrorMessage = "Sign in first to sync your Aurelix subscription."
+            lastErrorNotice = .signInRequiredToSync
             return
         }
         guard let membership = accountSummary?.primaryMembership else {
-            lastErrorMessage = "No active membership found on this account."
+            lastErrorNotice = .noActiveMembershipToSync
             return
         }
         await syncMembershipSubscription(membership, forceRefresh: forceRefresh)
@@ -146,12 +258,12 @@ public final class AccountStore: ObservableObject {
 
     public func syncMembershipSubscription(_ membership: SubscriptionPlan, forceRefresh: Bool = false) async {
         guard isAuthenticated else {
-            lastErrorMessage = "Sign in first to sync your Aurelix subscription."
+            lastErrorNotice = .signInRequiredToSync
             return
         }
 
         isBusy = true
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         defer { isBusy = false }
 
         do {
@@ -175,12 +287,12 @@ public final class AccountStore: ObservableObject {
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else {
-            lastErrorMessage = AurelixServiceError.invalidURL(trimmed).localizedDescription
+            lastErrorNotice = .invalidURL(trimmed)
             return
         }
 
         isBusy = true
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         defer { isBusy = false }
 
         do {
@@ -198,7 +310,7 @@ public final class AccountStore: ObservableObject {
 
     public func importLocalYAML(_ yaml: String, name: String) async {
         isBusy = true
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         defer { isBusy = false }
 
         do {
@@ -206,28 +318,28 @@ public final class AccountStore: ObservableObject {
             await refreshProfileList()
             await onProfileActivated?(profile, true)
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorNotice = AppNoticeMapper.map(error)
         }
     }
 
     public func activateProfile(_ profile: StoredProfile) async {
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         do {
             let activated = try await profileManager.setActiveProfile(id: profile.id)
             await refreshProfileList()
             await onProfileActivated?(activated, true)
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorNotice = AppNoticeMapper.map(error)
         }
     }
 
     public func deleteProfile(_ profile: StoredProfile) async {
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         do {
             try await profileManager.deleteProfile(id: profile.id)
             await refreshProfileList()
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorNotice = AppNoticeMapper.map(error)
         }
     }
 
@@ -236,11 +348,48 @@ public final class AccountStore: ObservableObject {
         activeProfile = await profileManager.activeProfile()
     }
 
+    // MARK: - Hourly Auto-Sync
+
+    private func startHourlyAutoSync() {
+        stopHourlyAutoSync()
+        let intervalNanoseconds = UInt64(Self.autoSyncIntervalSeconds * 1_000_000_000)
+        hourlySyncTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: intervalNanoseconds)
+                guard !Task.isCancelled, let self, self.isAuthenticated else { break }
+                await self.refreshAccountAndDevices()
+                await self.syncPrimaryMembershipSubscription(forceRefresh: false)
+            }
+        }
+    }
+
+    private func stopHourlyAutoSync() {
+        hourlySyncTask?.cancel()
+        hourlySyncTask = nil
+    }
+
+    private func syncPrimaryIfNeeded() async {
+        guard isAuthenticated,
+              let primary = accountSummary?.primaryMembership,
+              primary.isActive else {
+            return
+        }
+
+        if let active = activeProfile,
+           case .membership(let id) = active.source,
+           id == primary.membershipId,
+           Date().timeIntervalSince(active.lastCheckedAt) < Self.autoSyncIntervalSeconds {
+            return
+        }
+
+        await syncMembershipSubscription(primary, forceRefresh: false)
+    }
+
     // MARK: - Internals
 
     private func performAuthAction(_ action: () async throws -> Void) async {
         isBusy = true
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         upgradeRequiredMessage = nil
         defer { isBusy = false }
 
@@ -256,9 +405,11 @@ public final class AccountStore: ObservableObject {
             switch serviceError {
             case .clientUpgradeRequired(let message):
                 upgradeRequiredMessage = message
+                return
             case .tokenReuseDetected, .unauthorized:
                 isAuthenticated = false
                 accountSummary = nil
+                trafficAccount = nil
                 devices = []
             case .cancelled:
                 return
@@ -266,7 +417,7 @@ public final class AccountStore: ObservableObject {
                 break
             }
         }
-        lastErrorMessage = error.localizedDescription
+        lastErrorNotice = AppNoticeMapper.map(error)
     }
 
     private static func keychainKey(for url: URL) -> String {

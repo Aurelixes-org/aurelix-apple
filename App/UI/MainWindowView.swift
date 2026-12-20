@@ -44,27 +44,24 @@ struct MainWindowView: View {
                 HStack(spacing: 9) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color(hex: 0x141415))
+                            .frame(width: 26, height: 26)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+                            )
+                        AurelixMarkShape()
                             .fill(AurelixTheme.accent)
-                            .frame(width: 24, height: 24)
-                        Image(systemName: "sparkle")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(AurelixTheme.accentInk)
+                            .frame(width: 17, height: 17)
                     }
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Aurelix")
-                            .font(.system(size: 15, weight: .regular))
-                            .foregroundStyle(AurelixTheme.ink)
-                        Text("macOS")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(AurelixTheme.inkMuted)
-                            .textCase(.uppercase)
-                    }
+                    Text("Aurelix")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(AurelixTheme.ink)
                     Spacer()
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 12)
+                .frame(height: AurelixTheme.topBarHeight)
 
                 Rectangle()
                     .fill(AurelixTheme.rule)
@@ -102,22 +99,27 @@ struct MainWindowView: View {
             ZStack {
                 AurelixTheme.canvas.ignoresSafeArea()
 
-                switch selectedSection {
-                case .overview:
-                    OverviewView(appStore: appStore, accountStore: appStore.accountStore)
-                case .proxies:
-                    ProxiesView(appStore: appStore, proxyStore: appStore.proxyStore)
-                case .connections:
-                    ConnectionsView(appStore: appStore, connectionStore: appStore.connectionStore)
-                case .logs:
-                    LogsView(logStore: appStore.logStore)
-                case .settings:
-                    SettingsView(appStore: appStore, accountStore: appStore.accountStore)
+                Group {
+                    switch selectedSection {
+                    case .overview:
+                        OverviewView(appStore: appStore, accountStore: appStore.accountStore)
+                    case .proxies:
+                        ProxiesView(appStore: appStore, proxyStore: appStore.proxyStore)
+                    case .connections:
+                        ConnectionsView(appStore: appStore, connectionStore: appStore.connectionStore)
+                    case .logs:
+                        LogsView(logStore: appStore.logStore)
+                    case .settings:
+                        SettingsView(appStore: appStore, accountStore: appStore.accountStore)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
             }
         }
-        .tint(AurelixTheme.accent)
+        .tint(AurelixTheme.accentText)
         .navigationTitle(i18n.text(selectedSection.titleKey))
+        .toolbarBackground(.hidden, for: .windowToolbar)
     }
 }
 
@@ -132,7 +134,7 @@ private struct SidebarNavButton: View {
             HStack(spacing: 10) {
                 Image(systemName: systemImage)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? AurelixTheme.accent : AurelixTheme.inkMuted)
+                    .foregroundStyle(isSelected ? AurelixTheme.accentText : AurelixTheme.inkMuted)
                     .frame(width: 18)
 
                 Text(title)
@@ -143,7 +145,7 @@ private struct SidebarNavButton: View {
 
                 if isSelected {
                     Circle()
-                        .fill(AurelixTheme.accent)
+                        .fill(AurelixTheme.accentText)
                         .frame(width: 5, height: 5)
                 }
             }
@@ -189,12 +191,12 @@ private struct SidebarStatusFooter: View {
                 }
             }
 
-            if appStore.lifecycleState.isRunning {
+            if isConnected {
                 HStack(spacing: 10) {
                     Text("↓ \(trafficStore.formattedDownload)")
                         .foregroundStyle(AurelixTheme.info)
                     Text("↑ \(trafficStore.formattedUpload)")
-                        .foregroundStyle(AurelixTheme.accentGlow)
+                        .foregroundStyle(AurelixTheme.accentText)
                 }
                 .font(.system(size: 11, design: .monospaced))
                 .monospacedDigit()
@@ -208,6 +210,10 @@ private struct SidebarStatusFooter: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var isConnected: Bool {
+        appStore.systemProxyEnabled || appStore.tunModeEnabled
+    }
+
     private var statusTitle: String {
         if appStore.tunModeEnabled {
             return i18n.text(.statusTunProtected)
@@ -215,25 +221,16 @@ private struct SidebarStatusFooter: View {
         if appStore.systemProxyEnabled {
             return i18n.text(.statusProxyActive)
         }
-        if appStore.lifecycleState.isRunning {
-            return i18n.text(.statusKernelReady)
-        }
         return i18n.text(.statusDisconnected)
     }
 
     private var statusColor: Color {
-        if appStore.systemProxyEnabled || appStore.tunModeEnabled {
+        if isConnected {
             return AurelixTheme.success
         }
-        switch appStore.lifecycleState {
-        case .running:
-            return AurelixTheme.accent
-        case .starting, .reloading, .stopping:
-            return AurelixTheme.warning
-        case .failed:
+        if case .failed = appStore.lifecycleState {
             return AurelixTheme.danger
-        case .stopped:
-            return AurelixTheme.inkMuted
         }
+        return AurelixTheme.inkMuted
     }
 }

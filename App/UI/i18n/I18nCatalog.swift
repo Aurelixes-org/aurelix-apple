@@ -1,3 +1,4 @@
+import AurelixShared
 import Foundation
 
 enum I18nKey {
@@ -5,6 +6,7 @@ enum I18nKey {
     case languageSystem
     case languageToggleShort
     case refresh
+    case refreshing
     case apply
     case copy
     case copied
@@ -13,6 +15,11 @@ enum I18nKey {
     case resume
     case delete
     case revoke
+    case cancel
+    case unbindDevice
+    case unbindCurrentDevice
+    case unbindCurrentConfirmTitle
+    case unbindCurrentConfirmMessage
     case closeAll
     case signOut
     case updateRequiredPrefix
@@ -30,6 +37,7 @@ enum I18nKey {
     case statusDisconnected
 
     // Login
+    case loginWelcomeTitle
     case loginSubtitle
     case loginEmailLabel
     case loginEmailPlaceholder
@@ -37,6 +45,10 @@ enum I18nKey {
     case loginSignIn
     case loginSigningIn
     case loginOrDivider
+    case loginContinueGoogle
+    case loginContinueGitHub
+    case loginNoAccountPrompt
+    case loginRegisterAction
     case loginFooterDevicePrefix
 
     // Overview & Kernel Status
@@ -45,6 +57,16 @@ enum I18nKey {
     case overviewIdleBadge
     case overviewConnect
     case overviewDisconnect
+    case tunPromptTitle
+    case tunPromptMessage
+    case tunPromptInstallAndConnect
+    case tunPromptUseSystemProxy
+    case overviewSystemProxyLabel
+    case overviewTunModeLabel
+    case overviewTerminalProxyCopy
+    case overviewTerminalProxyCopied
+    case overviewDirectModeSubtitle
+    case overviewNoNodeSelected
     case lifecycleStopped
     case lifecycleStarting
     case lifecycleRunningFormat
@@ -71,7 +93,18 @@ enum I18nKey {
 
     // Plan Card
     case planSectionTitle
+    case planTabPlans
+    case planTabTrafficPacks
     case planCountFormat
+    case trafficPackTotalRemainingFormat
+    case trafficPackItemTitleFormat
+    case trafficPackPurchasedPrefix
+    case trafficPackEmptyTitle
+    case trafficPackEmptySubtitle
+    case trafficPackBuyAction
+    case planBuyAction
+    case trafficPackAvailableBadge
+    case trafficPackDepletedBadge
     case planEmptyTitle
     case planEmptySubtitle
     case planSyncedBadge
@@ -83,8 +116,15 @@ enum I18nKey {
     case planExpiresPrefix
     case planSyncAndApply
     case planResyncConfig
+    case planSyncing
+    case planSyncDone
     case planUsedFormat
     case planRemainingFormat
+    case planOverageTrafficPackFormat
+    case planOverageBaseFormat
+    case planDevicesLimitFormat
+    case planDevicesUnlimitedFormat
+    case planDevicesEmpty
     case planStateActive
     case planStatePreparing
     case planStateLimited
@@ -203,6 +243,7 @@ enum I18nCatalog {
         case .languageSystem: return "跟随系统"
         case .languageToggleShort: return "EN"
         case .refresh: return "刷新"
+        case .refreshing: return "刷新中…"
         case .apply: return "应用"
         case .copy: return "复制"
         case .copied: return "已复制"
@@ -211,6 +252,11 @@ enum I18nCatalog {
         case .resume: return "继续"
         case .delete: return "删除"
         case .revoke: return "移除"
+        case .cancel: return "取消"
+        case .unbindDevice: return "解绑"
+        case .unbindCurrentDevice: return "解绑当前设备"
+        case .unbindCurrentConfirmTitle: return "解绑当前设备？"
+        case .unbindCurrentConfirmMessage: return "解绑后将立即断开当前连接并释放该套餐的设备名额，不会退出账号登录。"
         case .closeAll: return "断开全部"
         case .signOut: return "退出登录"
         case .updateRequiredPrefix: return "需要更新"
@@ -224,17 +270,22 @@ enum I18nCatalog {
         case .navSettings: return "设置"
         case .statusTunProtected: return "TUN 已保护"
         case .statusProxyActive: return "代理已开启"
-        case .statusKernelReady: return "内核就绪"
+        case .statusKernelReady: return "服务就绪"
         case .statusDisconnected: return "未连接"
 
         // Login
-        case .loginSubtitle: return "登录你的 Aurelix 账号以同步订阅并开始连接。"
+        case .loginWelcomeTitle: return "欢迎回来"
+        case .loginSubtitle: return "登录你的 Aurelix 账户"
         case .loginEmailLabel: return "邮箱"
         case .loginEmailPlaceholder: return "you@example.com"
         case .loginPasswordLabel: return "密码"
         case .loginSignIn: return "登录"
         case .loginSigningIn: return "正在登录…"
         case .loginOrDivider: return "或"
+        case .loginContinueGoogle: return "使用 Google 继续"
+        case .loginContinueGitHub: return "使用 GitHub 继续"
+        case .loginNoAccountPrompt: return "还没有账户？"
+        case .loginRegisterAction: return "注册账户"
         case .loginFooterDevicePrefix: return "设备"
 
         // Overview & Kernel Status
@@ -243,12 +294,22 @@ enum I18nCatalog {
         case .overviewIdleBadge: return "待机"
         case .overviewConnect: return "立即连接"
         case .overviewDisconnect: return "断开连接"
-        case .lifecycleStopped: return "已停止"
-        case .lifecycleStarting: return "启动中…"
-        case .lifecycleRunningFormat: return "运行中（%@，%@）"
-        case .lifecycleReloading: return "重载中…"
-        case .lifecycleStopping: return "停止中…"
-        case .lifecycleFailedPrefix: return "异常"
+        case .tunPromptTitle: return "安装系统网络服务？"
+        case .tunPromptMessage: return "安装后可开启增强模式（TUN），接管全系统网络流量（包含终端与不支持系统代理的应用）。您也可以先使用系统代理，随时在设置中安装。"
+        case .tunPromptInstallAndConnect: return "安装并连接"
+        case .tunPromptUseSystemProxy: return "暂不安装，直接连接"
+        case .overviewSystemProxyLabel: return "系统代理"
+        case .overviewTunModeLabel: return "TUN 模式"
+        case .overviewTerminalProxyCopy: return "终端代理命令"
+        case .overviewTerminalProxyCopied: return "已复制终端命令"
+        case .overviewDirectModeSubtitle: return "直连模式"
+        case .overviewNoNodeSelected: return "暂未选择节点"
+        case .lifecycleStopped: return "未启动"
+        case .lifecycleStarting: return "连接中…"
+        case .lifecycleRunningFormat: return "运行中"
+        case .lifecycleReloading: return "更新配置中…"
+        case .lifecycleStopping: return "断开中…"
+        case .lifecycleFailedPrefix: return "连接异常"
         case .execModePrivileged: return "特权"
         case .execModeUser: return "用户态"
         case .proxyModeRule: return "规则"
@@ -269,7 +330,18 @@ enum I18nCatalog {
 
         // Plan Card
         case .planSectionTitle: return "我的套餐"
+        case .planTabPlans: return "生效套餐"
+        case .planTabTrafficPacks: return "已购流量包"
         case .planCountFormat: return "共 %d 个套餐"
+        case .trafficPackTotalRemainingFormat: return "流量包总剩余 %@"
+        case .trafficPackItemTitleFormat: return "%@ 流量包"
+        case .trafficPackPurchasedPrefix: return "购买时间"
+        case .trafficPackEmptyTitle: return "暂无已购流量包"
+        case .trafficPackEmptySubtitle: return "在 Aurelix 主站购买流量包后，将自动同步显示在此处。"
+        case .trafficPackBuyAction: return "购买流量包"
+        case .planBuyAction: return "购买套餐"
+        case .trafficPackAvailableBadge: return "可用"
+        case .trafficPackDepletedBadge: return "已用尽"
         case .planEmptyTitle: return "当前账号暂无生效中的套餐"
         case .planEmptySubtitle: return "请前往 Aurelix 主站开通套餐后点击上方刷新。"
         case .planSyncedBadge: return "已同步"
@@ -281,8 +353,15 @@ enum I18nCatalog {
         case .planExpiresPrefix: return "到期"
         case .planSyncAndApply: return "同步并应用"
         case .planResyncConfig: return "重新同步"
+        case .planSyncing: return "同步中…"
+        case .planSyncDone: return "同步成功"
         case .planUsedFormat: return "已用 %@ / %@"
         case .planRemainingFormat: return "剩余 %@"
+        case .planOverageTrafficPackFormat: return "超出套餐额度 +%@（已抵扣流量包）"
+        case .planOverageBaseFormat: return "超出基础套餐额度 +%@"
+        case .planDevicesLimitFormat: return "设备 %d/%d"
+        case .planDevicesUnlimitedFormat: return "设备 %d · 不限"
+        case .planDevicesEmpty: return "该套餐暂未绑定设备，连接时将自动绑定本机。"
         case .planStateActive: return "生效中"
         case .planStatePreparing: return "准备中"
         case .planStateLimited: return "受限"
@@ -294,10 +373,10 @@ enum I18nCatalog {
         case .proxiesSearchPlaceholder: return "搜索节点…"
         case .proxiesTestGroup: return "整组测速"
         case .proxiesTesting: return "测速中…"
-        case .proxiesEmptyKernelTitle: return "内核未运行"
-        case .proxiesEmptyKernelSubtitle: return "请先在概览页同步套餐并连接，即可查看策略组与切换节点。"
-        case .proxiesEmptyGroupsTitle: return "暂无策略组"
-        case .proxiesEmptyGroupsSubtitle: return "请在概览页点击「同步并应用」拉取最新订阅配置。"
+        case .proxiesEmptyKernelTitle: return "尚未连接"
+        case .proxiesEmptyKernelSubtitle: return "请先在概览页同步套餐并连接，即可查看与切换节点。"
+        case .proxiesEmptyGroupsTitle: return "暂无可用节点"
+        case .proxiesEmptyGroupsSubtitle: return "请在概览页同步最新套餐配置。"
         case .proxiesPing: return "测速"
         case .proxiesTimeout: return "超时"
         case .proxiesPinFavoriteHelp: return "收藏到菜单栏快捷切换"
@@ -311,10 +390,10 @@ enum I18nCatalog {
         case .connectionsTotalUpFormat: return "总上行 %@"
         case .connectionsActiveCountFormat: return "活跃连接 %d"
         case .connectionsSearchPlaceholder: return "搜索域名、IP、进程或规则…"
-        case .connectionsEmptyKernelTitle: return "内核未运行"
-        case .connectionsEmptyKernelSubtitle: return "连接后可在此实时查看吞吐趋势与活跃连接。"
+        case .connectionsEmptyKernelTitle: return "尚未连接"
+        case .connectionsEmptyKernelSubtitle: return "连接后可在此实时查看网络速率与活跃连接。"
         case .connectionsEmptyActiveTitle: return "暂无活跃连接"
-        case .connectionsEmptyActiveSubtitle: return "经过 Mihomo 路由的出站连接会实时显示在这里。"
+        case .connectionsEmptyActiveSubtitle: return "当前没有进行中的代理连接。"
         case .connectionsEmptySearchTitle: return "无匹配连接"
         case .connectionsEmptySearchSubtitle: return "请尝试清空搜索关键词。"
         case .connectionsCloseHelp: return "断开此连接"
@@ -328,49 +407,49 @@ enum I18nCatalog {
         case .logsFilterKernel: return "内核"
         case .logsSearchPlaceholder: return "搜索日志…"
         case .logsEmptyTitle: return "暂无日志"
-        case .logsEmptySubtitle: return "内核与应用运行事件会实时输出到这里。"
+        case .logsEmptySubtitle: return "连接与运行事件将实时显示在这里。"
         case .logsEmptySearchTitle: return "无匹配日志"
         case .logsEmptySearchSubtitle: return "请尝试切换级别筛选或清空搜索词。"
 
         // Settings
-        case .settingsGeneralSection: return "通用与内核"
-        case .settingsLanguageTitle: return "显示语言"
-        case .settingsLanguageSubtitle: return "切换简体中文、英文或跟随 macOS 系统语言。"
-        case .settingsAppearanceTitle: return "界面外观"
-        case .settingsAppearanceSubtitle: return "Vantage 深色模式与 Aurelix 主站保持一致。"
-        case .appearanceDark: return "Vantage 深色"
+        case .settingsGeneralSection: return "通用"
+        case .settingsLanguageTitle: return "语言"
+        case .settingsLanguageSubtitle: return ""
+        case .settingsAppearanceTitle: return "外观"
+        case .settingsAppearanceSubtitle: return ""
+        case .appearanceDark: return "深色"
         case .appearanceSystem: return "跟随系统"
         case .appearanceLight: return "浅色"
         case .settingsLaunchAtLoginTitle: return "开机自动启动"
-        case .settingsLaunchAtLoginSubtitle: return "登录 macOS 时自动启动 Aurelix。"
-        case .settingsMixedPortTitle: return "混合代理端口"
-        case .settingsMixedPortSubtitle: return "本地 HTTP/HTTPS/SOCKS5 回环监听端口。"
-        case .settingsAllowLanTitle: return "允许局域网连接"
-        case .settingsAllowLanSubtitle: return "允许同一局域网内的其他设备通过本机代理上网。"
-        case .settingsLogLevelTitle: return "内核日志级别"
-        case .settingsLogLevelSubtitle: return "控制 Mihomo 输出到日志页的详细程度。"
-        case .settingsTunSection: return "TUN 模式（特权 Helper）"
-        case .settingsTunToggleTitle: return "开启 TUN 模式（utun）"
-        case .settingsTunToggleSubtitle: return "通过 Mihomo 虚拟网卡接管全系统 TCP/UDP 流量。"
-        case .settingsHelperDaemonFormat: return "特权守护进程（%@）"
-        case .settingsHelperDaemonSubtitle: return "通过 SMAppService 一次性授权；未安装时系统代理模式完全可用。"
-        case .settingsHelperInstall: return "安装 Helper"
+        case .settingsLaunchAtLoginSubtitle: return ""
+        case .settingsMixedPortTitle: return "本地代理端口"
+        case .settingsMixedPortSubtitle: return ""
+        case .settingsAllowLanTitle: return "允许局域网共享"
+        case .settingsAllowLanSubtitle: return ""
+        case .settingsLogLevelTitle: return "日志级别"
+        case .settingsLogLevelSubtitle: return ""
+        case .settingsTunSection: return "增强模式 (TUN)"
+        case .settingsTunToggleTitle: return "开启增强模式"
+        case .settingsTunToggleSubtitle: return "接管全系统网络流量，适用于不支持系统代理的应用。"
+        case .settingsHelperDaemonFormat: return "系统网络服务"
+        case .settingsHelperDaemonSubtitle: return "开启增强模式需先安装本地服务；未安装时系统代理可正常使用。"
+        case .settingsHelperInstall: return "安装服务"
         case .settingsHelperUninstall: return "卸载"
-        case .settingsHelperOpenSystemSettings: return "打开系统设置"
+        case .settingsHelperOpenSystemSettings: return "前往系统设置"
         case .helperStateNotRegistered: return "未安装"
-        case .helperStateEnabled: return "已安装并启用"
-        case .helperStateRequiresApproval: return "需在系统设置中批准"
-        case .helperStateNotFound: return "未打包 Helper 配置"
+        case .helperStateEnabled: return "已启用"
+        case .helperStateRequiresApproval: return "待系统授权"
+        case .helperStateNotFound: return "未就绪"
         case .settingsAccountDeviceSection: return "账号与设备"
-        case .settingsHWIDTitle: return "设备硬件标识（HWID）"
+        case .settingsHWIDTitle: return "设备标识"
         case .settingsBoundDevicesTitle: return "已绑定设备"
         case .settingsThisMacSuffix: return "（本机）"
         case .settingsLastSeenFormat: return "最近活跃：%@"
-        case .settingsSignedInAsFormat: return "当前登录：%@"
-        case .settingsUpdatesSection: return "更新与诊断"
+        case .settingsSignedInAsFormat: return "当前账号：%@"
+        case .settingsUpdatesSection: return "关于与更新"
         case .settingsAutoUpdatesTitle: return "自动检查更新"
-        case .settingsAutoUpdatesSubtitle: return "由 Sparkle 2 提供增量更新支持。"
-        case .settingsVersionFormat: return "版本 %@  •  契约 v%@"
+        case .settingsAutoUpdatesSubtitle: return ""
+        case .settingsVersionFormat: return "Aurelix %@"
         case .settingsCheckUpdates: return "检查更新"
         case .settingsOpenDataFolder: return "打开数据目录"
 
@@ -382,16 +461,16 @@ enum I18nCatalog {
         case .menuPlanPrefix: return "套餐"
         case .menuSystemProxyActive: return "系统代理（已开启）"
         case .menuEnableSystemProxy: return "开启系统代理"
-        case .menuTunActive: return "TUN 模式（已开启）"
-        case .menuEnableTun: return "开启 TUN 模式"
-        case .menuTunInstallHint: return "TUN 模式（需先在设置中安装 Helper）"
+        case .menuTunActive: return "增强模式（已开启）"
+        case .menuEnableTun: return "开启增强模式"
+        case .menuTunInstallHint: return "增强模式（需先在设置中安装服务）"
         case .menuRoutingModeFormat: return "路由模式：%@"
         case .menuSyncSubscription: return "同步最新订阅"
         case .menuFavoriteNodes: return "收藏节点"
         case .menuQuickNodeFormat: return "快速切换（%@）"
-        case .menuStopKernel: return "停止 Mihomo 内核"
-        case .menuStartKernel: return "启动 Mihomo 内核"
-        case .menuOpenWindow: return "打开 Aurelix 主窗口"
+        case .menuStopKernel: return "断开服务"
+        case .menuStartKernel: return "启动服务"
+        case .menuOpenWindow: return "打开 Aurelix"
         }
     }
 
@@ -401,6 +480,7 @@ enum I18nCatalog {
         case .languageSystem: return "System"
         case .languageToggleShort: return "中文"
         case .refresh: return "Refresh"
+        case .refreshing: return "Refreshing…"
         case .apply: return "Apply"
         case .copy: return "Copy"
         case .copied: return "Copied"
@@ -409,6 +489,11 @@ enum I18nCatalog {
         case .resume: return "Resume"
         case .delete: return "Delete"
         case .revoke: return "Revoke"
+        case .cancel: return "Cancel"
+        case .unbindDevice: return "Unbind"
+        case .unbindCurrentDevice: return "Unbind This Device"
+        case .unbindCurrentConfirmTitle: return "Unbind This Device?"
+        case .unbindCurrentConfirmMessage: return "This will immediately disconnect your active session and free this plan's device slot without signing you out."
         case .closeAll: return "Close All"
         case .signOut: return "Sign Out"
         case .updateRequiredPrefix: return "Update Required"
@@ -422,17 +507,22 @@ enum I18nCatalog {
         case .navSettings: return "Settings"
         case .statusTunProtected: return "TUN Protected"
         case .statusProxyActive: return "Proxy Active"
-        case .statusKernelReady: return "Kernel Ready"
+        case .statusKernelReady: return "Ready"
         case .statusDisconnected: return "Disconnected"
 
         // Login
-        case .loginSubtitle: return "Sign in to your Aurelix account to sync subscriptions and connect."
-        case .loginEmailLabel: return "EMAIL"
+        case .loginWelcomeTitle: return "Welcome back"
+        case .loginSubtitle: return "Sign in to your Aurelix account"
+        case .loginEmailLabel: return "Email"
         case .loginEmailPlaceholder: return "you@example.com"
-        case .loginPasswordLabel: return "PASSWORD"
+        case .loginPasswordLabel: return "Password"
         case .loginSignIn: return "Sign In"
         case .loginSigningIn: return "Signing In…"
         case .loginOrDivider: return "OR"
+        case .loginContinueGoogle: return "Continue with Google"
+        case .loginContinueGitHub: return "Continue with GitHub"
+        case .loginNoAccountPrompt: return "Don't have an account?"
+        case .loginRegisterAction: return "Create account"
         case .loginFooterDevicePrefix: return "Device"
 
         // Overview & Kernel Status
@@ -441,12 +531,22 @@ enum I18nCatalog {
         case .overviewIdleBadge: return "IDLE"
         case .overviewConnect: return "Connect"
         case .overviewDisconnect: return "Disconnect"
+        case .tunPromptTitle: return "Install Network Service?"
+        case .tunPromptMessage: return "Installing enables Enhanced Mode (TUN) to route all system traffic, including terminal and apps that ignore system proxy. You can also continue with System Proxy and install anytime in Settings."
+        case .tunPromptInstallAndConnect: return "Install & Connect"
+        case .tunPromptUseSystemProxy: return "Use System Proxy"
+        case .overviewSystemProxyLabel: return "System Proxy"
+        case .overviewTunModeLabel: return "TUN Mode"
+        case .overviewTerminalProxyCopy: return "Terminal Proxy"
+        case .overviewTerminalProxyCopied: return "Copied Command"
+        case .overviewDirectModeSubtitle: return "Direct Mode"
+        case .overviewNoNodeSelected: return "No node selected"
         case .lifecycleStopped: return "Stopped"
-        case .lifecycleStarting: return "Starting…"
-        case .lifecycleRunningFormat: return "Running (%@, %@)"
-        case .lifecycleReloading: return "Reloading…"
-        case .lifecycleStopping: return "Stopping…"
-        case .lifecycleFailedPrefix: return "Failed"
+        case .lifecycleStarting: return "Connecting…"
+        case .lifecycleRunningFormat: return "Running"
+        case .lifecycleReloading: return "Updating…"
+        case .lifecycleStopping: return "Disconnecting…"
+        case .lifecycleFailedPrefix: return "Error"
         case .execModePrivileged: return "privileged"
         case .execModeUser: return "user"
         case .proxyModeRule: return "Rule"
@@ -466,8 +566,19 @@ enum I18nCatalog {
         case .accountLoading: return "Loading account details…"
 
         // Plan Card
-        case .planSectionTitle: return "PLAN"
+        case .planSectionTitle: return "PLAN & TRAFFIC"
+        case .planTabPlans: return "Active Plans"
+        case .planTabTrafficPacks: return "Traffic Packs"
         case .planCountFormat: return "%d Plans"
+        case .trafficPackTotalRemainingFormat: return "Total Remaining %@"
+        case .trafficPackItemTitleFormat: return "%@ Traffic Pack"
+        case .trafficPackPurchasedPrefix: return "Purchased"
+        case .trafficPackEmptyTitle: return "No Purchased Traffic Packs"
+        case .trafficPackEmptySubtitle: return "Traffic packs purchased on the Aurelix web portal will appear here automatically."
+        case .trafficPackBuyAction: return "Buy Traffic Pack"
+        case .planBuyAction: return "Purchase Plan"
+        case .trafficPackAvailableBadge: return "AVAILABLE"
+        case .trafficPackDepletedBadge: return "DEPLETED"
         case .planEmptyTitle: return "No active plans on this account"
         case .planEmptySubtitle: return "Subscribe to a plan on the Aurelix web portal, then click Refresh above."
         case .planSyncedBadge: return "SYNCED"
@@ -479,8 +590,15 @@ enum I18nCatalog {
         case .planExpiresPrefix: return "Expires"
         case .planSyncAndApply: return "Sync & Apply"
         case .planResyncConfig: return "Re-sync"
+        case .planSyncing: return "Syncing…"
+        case .planSyncDone: return "Synced"
         case .planUsedFormat: return "Used %@ / %@"
         case .planRemainingFormat: return "Remaining %@"
+        case .planOverageTrafficPackFormat: return "Over base plan +%@ (using traffic pack)"
+        case .planOverageBaseFormat: return "Over base plan +%@"
+        case .planDevicesLimitFormat: return "Devices %d/%d"
+        case .planDevicesUnlimitedFormat: return "Devices %d · Unlimited"
+        case .planDevicesEmpty: return "No devices bound to this plan yet. Connecting will bind this Mac automatically."
         case .planStateActive: return "ACTIVE"
         case .planStatePreparing: return "PREPARING"
         case .planStateLimited: return "LIMITED"
@@ -492,10 +610,10 @@ enum I18nCatalog {
         case .proxiesSearchPlaceholder: return "Filter nodes…"
         case .proxiesTestGroup: return "Test Group"
         case .proxiesTesting: return "Testing…"
-        case .proxiesEmptyKernelTitle: return "Kernel Not Running"
-        case .proxiesEmptyKernelSubtitle: return "Sync your plan and connect from Overview to inspect proxy groups and switch nodes."
-        case .proxiesEmptyGroupsTitle: return "No Proxy Groups"
-        case .proxiesEmptyGroupsSubtitle: return "Click Sync & Apply on Overview to download your subscription configuration."
+        case .proxiesEmptyKernelTitle: return "Not Connected"
+        case .proxiesEmptyKernelSubtitle: return "Sync your plan and connect from Overview to view and switch nodes."
+        case .proxiesEmptyGroupsTitle: return "No Nodes Available"
+        case .proxiesEmptyGroupsSubtitle: return "Sync your plan from Overview to load available nodes."
         case .proxiesPing: return "Ping"
         case .proxiesTimeout: return "Timeout"
         case .proxiesPinFavoriteHelp: return "Pin to Menu Bar favorites"
@@ -509,10 +627,10 @@ enum I18nCatalog {
         case .connectionsTotalUpFormat: return "Total ↑ %@"
         case .connectionsActiveCountFormat: return "Active %d"
         case .connectionsSearchPlaceholder: return "Search host, IP, process, or rule…"
-        case .connectionsEmptyKernelTitle: return "Kernel Not Running"
-        case .connectionsEmptyKernelSubtitle: return "Connect to monitor live throughput and active outbound connections."
+        case .connectionsEmptyKernelTitle: return "Not Connected"
+        case .connectionsEmptyKernelSubtitle: return "Connect to view live throughput and active connections."
         case .connectionsEmptyActiveTitle: return "No Active Connections"
-        case .connectionsEmptyActiveSubtitle: return "Outbound traffic routed through Mihomo will appear here in real time."
+        case .connectionsEmptyActiveSubtitle: return "Active proxy connections will appear here."
         case .connectionsEmptySearchTitle: return "No Matching Connections"
         case .connectionsEmptySearchSubtitle: return "Try clearing your search filter."
         case .connectionsCloseHelp: return "Close connection"
@@ -526,49 +644,49 @@ enum I18nCatalog {
         case .logsFilterKernel: return "Kernel"
         case .logsSearchPlaceholder: return "Search logs…"
         case .logsEmptyTitle: return "No Logs Yet"
-        case .logsEmptySubtitle: return "Kernel and application events will stream here."
+        case .logsEmptySubtitle: return "Connection and runtime events will appear here."
         case .logsEmptySearchTitle: return "No Matching Logs"
         case .logsEmptySearchSubtitle: return "Try another level filter or clear your search."
 
         // Settings
-        case .settingsGeneralSection: return "GENERAL & KERNEL"
+        case .settingsGeneralSection: return "GENERAL"
         case .settingsLanguageTitle: return "Language"
-        case .settingsLanguageSubtitle: return "Switch between Chinese, English, or follow macOS system language."
+        case .settingsLanguageSubtitle: return ""
         case .settingsAppearanceTitle: return "Appearance"
-        case .settingsAppearanceSubtitle: return "Vantage Dark aligns with the Aurelix Web portal."
-        case .appearanceDark: return "Vantage Dark"
+        case .settingsAppearanceSubtitle: return ""
+        case .appearanceDark: return "Dark"
         case .appearanceSystem: return "System"
         case .appearanceLight: return "Light"
         case .settingsLaunchAtLoginTitle: return "Launch at Login"
-        case .settingsLaunchAtLoginSubtitle: return "Automatically start Aurelix when you sign in to macOS."
-        case .settingsMixedPortTitle: return "Mixed Proxy Port"
-        case .settingsMixedPortSubtitle: return "Local HTTP/HTTPS/SOCKS5 loopback listener port."
-        case .settingsAllowLanTitle: return "Allow LAN Connections"
-        case .settingsAllowLanSubtitle: return "Accept proxy connections from other devices on your local network."
-        case .settingsLogLevelTitle: return "Kernel Log Level"
-        case .settingsLogLevelSubtitle: return "Controls Mihomo log verbosity streamed to the Logs view."
-        case .settingsTunSection: return "TUN MODE (PRIVILEGED HELPER)"
-        case .settingsTunToggleTitle: return "Enable TUN Mode (utun)"
-        case .settingsTunToggleSubtitle: return "Routes all system TCP/UDP traffic via Mihomo's virtual interface."
-        case .settingsHelperDaemonFormat: return "Helper Daemon (%@)"
-        case .settingsHelperDaemonSubtitle: return "One-time authorization via SMAppService. System Proxy works without installing the Helper."
-        case .settingsHelperInstall: return "Install Helper"
+        case .settingsLaunchAtLoginSubtitle: return ""
+        case .settingsMixedPortTitle: return "Local Proxy Port"
+        case .settingsMixedPortSubtitle: return ""
+        case .settingsAllowLanTitle: return "Allow LAN Sharing"
+        case .settingsAllowLanSubtitle: return ""
+        case .settingsLogLevelTitle: return "Log Level"
+        case .settingsLogLevelSubtitle: return ""
+        case .settingsTunSection: return "ENHANCED MODE (TUN)"
+        case .settingsTunToggleTitle: return "Enable Enhanced Mode"
+        case .settingsTunToggleSubtitle: return "Routes all system traffic, including apps that ignore system proxy."
+        case .settingsHelperDaemonFormat: return "System Network Service"
+        case .settingsHelperDaemonSubtitle: return "Required for Enhanced Mode. System Proxy works without it."
+        case .settingsHelperInstall: return "Install Service"
         case .settingsHelperUninstall: return "Uninstall"
         case .settingsHelperOpenSystemSettings: return "Open System Settings"
         case .helperStateNotRegistered: return "Not Installed"
-        case .helperStateEnabled: return "Installed & Active"
-        case .helperStateRequiresApproval: return "Requires Approval in System Settings"
-        case .helperStateNotFound: return "Helper Plist Not Bundled"
-        case .settingsAccountDeviceSection: return "ACCOUNT & DEVICE"
-        case .settingsHWIDTitle: return "Hardware ID (HWID)"
+        case .helperStateEnabled: return "Active"
+        case .helperStateRequiresApproval: return "Approval Needed"
+        case .helperStateNotFound: return "Unavailable"
+        case .settingsAccountDeviceSection: return "ACCOUNT & DEVICES"
+        case .settingsHWIDTitle: return "Device ID"
         case .settingsBoundDevicesTitle: return "Bound Devices"
         case .settingsThisMacSuffix: return " (This Mac)"
-        case .settingsLastSeenFormat: return "Last seen %@"
-        case .settingsSignedInAsFormat: return "Signed in as %@"
-        case .settingsUpdatesSection: return "UPDATES & DIAGNOSTICS"
+        case .settingsLastSeenFormat: return "Last active: %@"
+        case .settingsSignedInAsFormat: return "Account: %@"
+        case .settingsUpdatesSection: return "ABOUT & UPDATES"
         case .settingsAutoUpdatesTitle: return "Automatically Check for Updates"
-        case .settingsAutoUpdatesSubtitle: return "Powered by Sparkle 2."
-        case .settingsVersionFormat: return "Version %@  •  Contract v%@"
+        case .settingsAutoUpdatesSubtitle: return ""
+        case .settingsVersionFormat: return "Aurelix %@"
         case .settingsCheckUpdates: return "Check for Updates"
         case .settingsOpenDataFolder: return "Open Data Folder"
 
@@ -580,16 +698,150 @@ enum I18nCatalog {
         case .menuPlanPrefix: return "Plan"
         case .menuSystemProxyActive: return "System Proxy (Active)"
         case .menuEnableSystemProxy: return "Enable System Proxy"
-        case .menuTunActive: return "TUN Mode (Active)"
-        case .menuEnableTun: return "Enable TUN Mode"
-        case .menuTunInstallHint: return "TUN Mode (Install Helper in Settings)"
+        case .menuTunActive: return "Enhanced Mode (Active)"
+        case .menuEnableTun: return "Enable Enhanced Mode"
+        case .menuTunInstallHint: return "Enhanced Mode (Install Service in Settings)"
         case .menuRoutingModeFormat: return "Routing Mode: %@"
         case .menuSyncSubscription: return "Sync Subscription"
         case .menuFavoriteNodes: return "Favorite Nodes"
         case .menuQuickNodeFormat: return "Quick Node (%@)"
-        case .menuStopKernel: return "Stop Mihomo Kernel"
-        case .menuStartKernel: return "Start Mihomo Kernel"
-        case .menuOpenWindow: return "Open Aurelix Window"
+        case .menuStopKernel: return "Disconnect Service"
+        case .menuStartKernel: return "Start Service"
+        case .menuOpenWindow: return "Open Aurelix"
+        }
+    }
+
+    static func notice(_ notice: AppNotice, isChinese: Bool) -> String {
+        if isChinese {
+            switch notice {
+            case .accountDisabled:
+                return "当前账号状态异常，暂时无法连接。"
+            case .noActivePlan:
+                return "当前无生效中的套餐或套餐已过期，请切换其他生效套餐或购买套餐。"
+            case .planQuotaExhausted(let planName):
+                return "当前套餐「\(planName)」与流量包流量均已耗尽，请切换其他套餐或购买流量包。"
+            case .deviceLimitExceeded(let planName, let limit):
+                if let planName, let limit {
+                    return "套餐「\(planName)」已达设备上限（\(limit) 台），请先解绑旧设备或切换其他套餐。"
+                }
+                if let planName {
+                    return "套餐「\(planName)」已达设备数量上限，请先解绑旧设备或切换其他套餐。"
+                }
+                return "当前套餐已达设备数量上限，请先解绑旧设备或切换其他套餐。"
+            case .planInactive:
+                return "当前套餐已失效或过期，请切换其他生效套餐。"
+            case .autoDisconnectedAccountDisabled:
+                return "当前账号状态异常，已自动断开连接。"
+            case .autoDisconnectedPlanExpired:
+                return "当前套餐已失效或过期，已自动断开连接。"
+            case .autoDisconnectedQuotaExhausted(let planName):
+                return "当前套餐「\(planName)」与流量包流量已耗尽，已自动断开连接。"
+            case .autoDisconnectedDeviceUnbound(let planName):
+                return "当前设备已从套餐「\(planName)」解绑，已自动断开连接。"
+            case .tunHelperRequired:
+                return "增强模式需要先在设置中安装并启用系统网络服务。"
+            case .invalidPortRange:
+                return "本地代理端口必须在 1024 到 65535 之间。"
+            case .launchAtLoginFailed(let detail):
+                return "更新开机自动启动失败：\(detail)"
+            case .helperInstallFailed(let detail):
+                return "系统网络服务操作失败：\(detail)"
+            case .helperDaemonDidNotStart:
+                return "系统网络服务已安装，但未能及时启动，请稍后重试或在系统设置中检查后台项目。"
+            case .signInRequiredToSync:
+                return "请先登录账号后再同步订阅。"
+            case .noActiveMembershipToSync:
+                return "当前账号没有可同步的生效套餐。"
+            case .invalidCredentials:
+                return "邮箱或密码不正确，请重试。"
+            case .sessionExpired:
+                return "登录状态已失效，请重新登录。"
+            case .oauthSecurityFailed:
+                return "第三方登录安全校验失败，请重试。"
+            case .tokenReuseDetected:
+                return "检测到登录凭证异常，为保障账号安全已退出，请重新登录。"
+            case .networkError(let detail):
+                return "网络请求失败：\(detail)"
+            case .invalidURL(let url):
+                return "地址格式无效：\(url)"
+            case .invalidConfigYAML:
+                return "订阅配置格式无效，请稍后重新同步。"
+            case .kernelUnavailable:
+                return "核心网络组件缺失或不可用，请重新安装 Aurelix。"
+            case .kernelNotReady:
+                return "网络服务启动超时，请稍后重试。"
+            case .systemProxyFailed(let detail):
+                return "系统代理设置失败：\(detail)"
+            case .serverError(let statusCode, let message):
+                return "服务请求失败（\(statusCode)）：\(message)"
+            case .raw(let message):
+                return message
+            }
+        } else {
+            switch notice {
+            case .accountDisabled:
+                return "Your account is currently disabled and cannot connect."
+            case .noActivePlan:
+                return "No active plan available or your plan has expired. Please switch to an active plan or purchase one."
+            case .planQuotaExhausted(let planName):
+                return "Data quota for \"\(planName)\" and traffic packs is exhausted. Please switch plans or buy a traffic pack."
+            case .deviceLimitExceeded(let planName, let limit):
+                if let planName, let limit {
+                    return "Plan \"\(planName)\" has reached its device limit (\(limit)). Unbind an existing device or switch plans."
+                }
+                if let planName {
+                    return "Plan \"\(planName)\" has reached its device limit. Unbind an existing device or switch plans."
+                }
+                return "This plan has reached its device limit. Unbind an existing device or switch plans."
+            case .planInactive:
+                return "This plan is inactive or expired. Please switch to an active plan."
+            case .autoDisconnectedAccountDisabled:
+                return "Disconnected automatically because your account is disabled."
+            case .autoDisconnectedPlanExpired:
+                return "Disconnected automatically because your plan is inactive or expired."
+            case .autoDisconnectedQuotaExhausted(let planName):
+                return "Disconnected automatically because data quota for \"\(planName)\" and traffic packs is exhausted."
+            case .autoDisconnectedDeviceUnbound(let planName):
+                return "Disconnected automatically because this Mac was unbound from \"\(planName)\"."
+            case .tunHelperRequired:
+                return "Enhanced Mode (TUN) requires the system network service to be installed and enabled in Settings."
+            case .invalidPortRange:
+                return "Local proxy port must be between 1024 and 65535."
+            case .launchAtLoginFailed(let detail):
+                return "Failed to update Launch at Login: \(detail)"
+            case .helperInstallFailed(let detail):
+                return "System network service error: \(detail)"
+            case .helperDaemonDidNotStart:
+                return "System network service was installed but did not start in time. Please retry or check Login Items in System Settings."
+            case .signInRequiredToSync:
+                return "Please sign in before syncing your subscription."
+            case .noActiveMembershipToSync:
+                return "No active plan available to sync on this account."
+            case .invalidCredentials:
+                return "Invalid email or password. Please try again."
+            case .sessionExpired:
+                return "Your session has expired. Please sign in again."
+            case .oauthSecurityFailed:
+                return "Sign-in security verification failed. Please try again."
+            case .tokenReuseDetected:
+                return "Unusual session activity detected. You have been signed out for security; please sign in again."
+            case .networkError(let detail):
+                return "Network request failed: \(detail)"
+            case .invalidURL(let url):
+                return "Invalid URL: \(url)"
+            case .invalidConfigYAML:
+                return "Subscription configuration is invalid. Please re-sync later."
+            case .kernelUnavailable:
+                return "Core networking component is missing. Please reinstall Aurelix."
+            case .kernelNotReady:
+                return "Network service did not respond in time. Please try again."
+            case .systemProxyFailed(let detail):
+                return "System proxy update failed: \(detail)"
+            case .serverError(let statusCode, let message):
+                return "Request failed (\(statusCode)): \(message)"
+            case .raw(let message):
+                return message
+            }
         }
     }
 }

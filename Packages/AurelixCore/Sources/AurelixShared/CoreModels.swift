@@ -126,6 +126,22 @@ public struct MihomoProxyNode: Codable, Sendable, Equatable, Identifiable {
     public let alive: Bool?
     public let history: [MihomoDelayHistoryEntry]?
 
+    public init(
+        name: String,
+        type: String,
+        now: String? = nil,
+        all: [String]? = nil,
+        alive: Bool? = nil,
+        history: [MihomoDelayHistoryEntry]? = nil
+    ) {
+        self.name = name
+        self.type = type
+        self.now = now
+        self.all = all
+        self.alive = alive
+        self.history = history
+    }
+
     public var isGroup: Bool {
         all != nil && !(all?.isEmpty ?? true)
     }
@@ -219,6 +235,20 @@ public enum ByteRateFormatter {
             return String(format: "%.2f MB/s", value / (1024 * 1024))
         } else {
             return String(format: "%.2f GB/s", value / (1024 * 1024 * 1024))
+        }
+    }
+
+    /// Integer-only compact rate formatter for the macOS menu bar (e.g. `0 B/s`, `4 KB/s`, `12 MB/s`).
+    public static func formatCompactIntegerRate(_ bytesPerSecond: Int64) -> String {
+        let value = Double(max(0, bytesPerSecond))
+        if value < 1024 {
+            return "\(Int(value)) B/s"
+        } else if value < 1024 * 1024 {
+            return "\(Int((value / 1024).rounded())) KB/s"
+        } else if value < 1024 * 1024 * 1024 {
+            return "\(Int((value / (1024 * 1024)).rounded())) MB/s"
+        } else {
+            return "\(Int((value / (1024 * 1024 * 1024)).rounded())) GB/s"
         }
     }
 }

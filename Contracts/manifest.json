@@ -4,20 +4,20 @@
     "canonicalPath": "/Users/danielssun/Projects/aurelix/packages/contracts",
     "packageName": "@aurelix/contracts",
     "packageVersion": "0.1.0",
-    "gitCommit": "50c1ce66fdbd5170d10bbd23fd7f910eb36bd910",
-    "gitShortCommit": "50c1ce6",
-    "gitDirty": true
+    "gitCommit": "e8d98b27e1fdda82915e6aa6dde1ab714db484df",
+    "gitShortCommit": "e8d98b2",
+    "gitDirty": false
   },
   "counts": {
-    "totalExports": 369,
-    "totalSchemas": 290,
-    "clientSchemas": 32,
+    "totalExports": 372,
+    "totalSchemas": 293,
+    "clientSchemas": 34,
     "constants": 30,
     "failedSchemas": 0
   },
   "hashes": {
-    "schemasSha256": "7a7fec95654502128757dfe6e471fbe51569b8d6e8611108bc43775f750ba4e8",
-    "clientSchemasSha256": "61e6ae74c81a954cf843dbf775603acd57c15603110214e281b6c56358408977"
+    "schemasSha256": "ec882aaff7d5b3b05d49bbe2806c18e961beb1ec5c3eb78ec3f91a8c6e3e64ce",
+    "clientSchemasSha256": "4e49e53f89e88e31e73e921e6fcabcfaf78a63ccfac2aec5d5eec90d52d3e27b"
   },
   "clientSchemaNames": [
     "accountCredentialsSchema",
@@ -25,6 +25,8 @@
     "accountSubscriptionSummarySchema",
     "clientAccountSummarySchema",
     "clientAuthTokensSchema",
+    "clientBindDeviceRequestSchema",
+    "clientBindDeviceResponseSchema",
     "clientDeviceListSchema",
     "clientDeviceSchema",
     "clientErrorCodeSchema",

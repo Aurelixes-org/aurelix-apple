@@ -18,8 +18,58 @@ public final class AppStore: ObservableObject {
     @Published public private(set) var logLevel: String = "info"
     @Published public private(set) var launchAtLoginEnabled = false
     @Published public private(set) var activeProfileName: String = "Bootstrap (No profile imported)"
-    @Published public private(set) var lastErrorMessage: String?
-    @Published public private(set) var recoveredStaleProxyOnLaunch = false
+    @Published public private(set) var lastErrorNotice: AppNotice? {
+        didSet {
+            errorDismissTask?.cancel()
+            guard let notice = lastErrorNotice else { return }
+            errorDismissTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                if self?.lastErrorNotice == notice {
+                    self?.lastErrorNotice = nil
+                }
+            }
+        }
+    }
+    @Published public private(set) var recoveredStaleProxyOnLaunch = false {
+        didSet {
+            recoveredNoticeDismissTask?.cancel()
+            guard recoveredStaleProxyOnLaunch else { return }
+            recoveredNoticeDismissTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                self?.recoveredStaleProxyOnLaunch = false
+            }
+        }
+    }
+
+    public func dismissError() {
+        lastErrorNotice = nil
+    }
+
+    public func dismissRecoveredProxyNotice() {
+        recoveredStaleProxyOnLaunch = false
+    }
+
+    private static let preferredSystemProxyKey = "aurelix.pref.systemProxyEnabled"
+    private static let preferredTunModeKey = "aurelix.pref.tunModeEnabled"
+
+    public private(set) var preferredSystemProxyEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: Self.preferredSystemProxyKey) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: Self.preferredSystemProxyKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.preferredSystemProxyKey)
+        }
+    }
+
+    public private(set) var preferredTunModeEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.preferredTunModeKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.preferredTunModeKey) }
+    }
 
     public var tunHelperInstalled: Bool {
         helperInstallState == .enabled
@@ -39,6 +89,14 @@ public final class AppStore: ObservableObject {
     private let helperServiceManager: HelperServiceManager
     private let systemProxyManager: SystemProxyManager
     private var activeSourceProfileURL: URL?
+    private var errorDismissTask: Task<Void, Never>?
+    private var recoveredNoticeDismissTask: Task<Void, Never>?
+    private var connectionGuardTask: Task<Void, Never>?
+
+    /// Active-connection heartbeat interval (30 seconds) to detect remote device unbind / plan expiration.
+    private static let connectionGuardIntervalSeconds: UInt64 = 30
+    /// Minimum interval between foreground-activation refreshes (15 seconds).
+    private static let foregroundSyncMinIntervalSeconds: TimeInterval = 15
 
     private var activeMihomoClient: MihomoClient {
         tunModeEnabled ? privilegedMihomoClient : userMihomoClient
@@ -86,12 +144,13 @@ public final class AppStore: ObservableObject {
         if let active = accountStore.activeProfile {
             activeSourceProfileURL = await accountStore.profileManager.fileURL(for: active)
             activeProfileName = active.name
+            loadOfflineProxiesFromActiveProfile()
         }
     }
 
     public func startKernel() async {
         guard !lifecycleState.isRunning else { return }
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         lifecycleState = .starting
 
         do {
@@ -104,15 +163,17 @@ public final class AppStore: ObservableObject {
 
             trafficStore.startStreaming(using: activeMihomoClient)
             logStore.startStreaming(using: activeMihomoClient, level: logLevel)
+            await proxyStore.applySavedSelections(using: activeMihomoClient)
             try? await proxyStore.refresh(using: activeMihomoClient)
         } catch {
             lifecycleState = .failed(error.localizedDescription)
-            lastErrorMessage = error.localizedDescription
+            lastErrorNotice = AppNoticeMapper.map(error)
             logStore.append(level: "error", message: error.localizedDescription)
         }
     }
 
     public func stopKernel() async {
+        stopConnectionGuard()
         lifecycleState = .stopping
         if systemProxyEnabled {
             await setSystemProxyEnabled(false)
@@ -121,74 +182,90 @@ public final class AppStore: ObservableObject {
         connectionStore.stopStreaming()
         connectionStore.clear()
         logStore.stopStreaming()
-        proxyStore.clear()
         if tunModeEnabled {
             _ = try? await helperClient.stopMihomo()
             tunModeEnabled = false
         }
         await processManager.stop()
         lifecycleState = .stopped
+        loadOfflineProxiesFromActiveProfile()
         logStore.append(level: "info", message: "Mihomo stopped.")
     }
 
-    public func setSystemProxyEnabled(_ enable: Bool) async {
-        lastErrorMessage = nil
+    public func setSystemProxyEnabled(
+        _ enable: Bool,
+        persistPreference: Bool = true,
+        skipEligibilityCheck: Bool = false
+    ) async {
+        lastErrorNotice = nil
         do {
             if enable {
+                if !skipEligibilityCheck && !tunModeEnabled {
+                    guard await validateAndBindForConnection() else { return }
+                }
                 if !lifecycleState.isRunning {
                     await startKernel()
                     guard lifecycleState.isRunning else { return }
                 }
                 try await systemProxyManager.enable(host: "127.0.0.1", port: mixedPort)
                 systemProxyEnabled = true
+                if persistPreference {
+                    preferredSystemProxyEnabled = true
+                }
+                syncConnectionGuardLifecycle()
                 logStore.append(level: "info", message: "System proxy enabled (127.0.0.1:\(mixedPort)).")
             } else {
                 try await systemProxyManager.disable()
                 systemProxyEnabled = false
+                if persistPreference {
+                    preferredSystemProxyEnabled = false
+                }
+                syncConnectionGuardLifecycle()
                 logStore.append(level: "info", message: "System proxy disabled and restored from snapshot.")
             }
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorNotice = AppNoticeMapper.map(error)
             logStore.append(level: "error", message: error.localizedDescription)
         }
     }
 
     public func setProxyMode(_ mode: ProxyMode) async {
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         proxyMode = mode
         guard lifecycleState.isRunning else { return }
         do {
             try await activeMihomoClient.patchConfigs(MihomoConfigPatch(mode: mode))
             logStore.append(level: "info", message: "Switched routing mode to \(mode.displayName).")
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorNotice = AppNoticeMapper.map(error)
             logStore.append(level: "error", message: error.localizedDescription)
         }
     }
 
     public func importYAMLContent(_ yaml: String, name: String) async {
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         await accountStore.importLocalYAML(yaml, name: name)
-        if let err = accountStore.lastErrorMessage {
-            lastErrorMessage = err
-            logStore.append(level: "error", message: err)
+        if let err = accountStore.lastErrorNotice {
+            lastErrorNotice = err
+            logStore.append(level: "error", message: "Import YAML failed: \(err)")
         }
     }
 
     public func importSubscriptionURL(_ urlString: String) async {
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         await accountStore.importSubscriptionURL(urlString)
-        if let err = accountStore.lastErrorMessage {
-            lastErrorMessage = err
-            logStore.append(level: "error", message: err)
+        if let err = accountStore.lastErrorNotice {
+            lastErrorNotice = err
+            logStore.append(level: "error", message: "Import subscription failed: \(err)")
         }
     }
 
     private func applyActivatedProfile(_ profile: StoredProfile, contentChanged: Bool) async {
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         let fileURL = await accountStore.profileManager.fileURL(for: profile)
         activeSourceProfileURL = fileURL
         activeProfileName = profile.name
+        loadOfflineProxiesFromActiveProfile()
 
         guard contentChanged else {
             logStore.append(level: "info", message: "Profile '\(profile.name)' is already up to date (304 Not Modified).")
@@ -198,57 +275,80 @@ public final class AppStore: ObservableObject {
         do {
             try prepareRuntimeConfig()
             if lifecycleState.isRunning {
-                lifecycleState = .reloading
-                try await activeMihomoClient.reloadConfig(path: paths.runtimeConfigFile.path, force: true)
-                let version = try await activeMihomoClient.getVersion()
                 let execMode: KernelExecutionMode = tunModeEnabled ? .privileged : .user
-                lifecycleState = .running(mode: execMode, version: version.version)
-                try await proxyStore.refresh(using: activeMihomoClient)
-                logStore.append(level: "info", message: "Hot-reloaded profile '\(profile.name)'.")
+                lifecycleState = .reloading
+                do {
+                    try await activeMihomoClient.reloadConfig(path: paths.runtimeConfigFile.path, force: true)
+                    // Mihomo unlinks and re-binds external-controller-unix during PUT /configs?force=true,
+                    // so poll briefly until the control socket is accepting connections again.
+                    let version = try await waitForKernelReady(client: activeMihomoClient, timeout: 4.0)
+                    lifecycleState = .running(mode: execMode, version: version.version)
+                    trafficStore.startStreaming(using: activeMihomoClient)
+                    logStore.startStreaming(using: activeMihomoClient, level: logLevel)
+                    await proxyStore.applySavedSelections(using: activeMihomoClient)
+                    try await proxyStore.refresh(using: activeMihomoClient)
+                    logStore.append(level: "info", message: "Hot-reloaded profile '\(profile.name)'.")
+                } catch {
+                    // Never leave lifecycleState stuck in .reloading.
+                    if let version = try? await waitForKernelReady(client: activeMihomoClient, timeout: 1.5) {
+                        lifecycleState = .running(mode: execMode, version: version.version)
+                    } else {
+                        lifecycleState = .stopped
+                    }
+                    throw error
+                }
             } else {
-                await startKernel()
+                logStore.append(level: "info", message: "Synced profile '\(profile.name)' (ready for connection).")
             }
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorNotice = AppNoticeMapper.map(error)
             logStore.append(level: "error", message: error.localizedDescription)
         }
     }
 
     public func refreshProxies() async {
-        guard lifecycleState.isRunning else { return }
-        do {
-            try await proxyStore.refresh(using: activeMihomoClient)
-        } catch {
-            lastErrorMessage = error.localizedDescription
+        if lifecycleState.isRunning {
+            do {
+                try await proxyStore.refresh(using: activeMihomoClient)
+            } catch {
+                lastErrorNotice = AppNoticeMapper.map(error)
+            }
+        } else {
+            await accountStore.syncPrimaryMembershipSubscription(forceRefresh: false)
+            loadOfflineProxiesFromActiveProfile()
         }
     }
 
     public func selectProxy(_ proxyName: String, in groupName: String) async {
-        guard lifecycleState.isRunning else { return }
-        do {
-            try await proxyStore.select(proxy: proxyName, in: groupName, using: activeMihomoClient)
-            logStore.append(level: "info", message: "Selected '\(proxyName)' in group '\(groupName)'.")
-        } catch {
-            lastErrorMessage = error.localizedDescription
+        if lifecycleState.isRunning {
+            do {
+                try await proxyStore.select(proxy: proxyName, in: groupName, using: activeMihomoClient)
+                logStore.append(level: "info", message: "Selected '\(proxyName)' in group '\(groupName)'.")
+            } catch {
+                lastErrorNotice = AppNoticeMapper.map(error)
+            }
+        } else {
+            proxyStore.selectOffline(proxy: proxyName, in: groupName)
         }
     }
 
     public func testGroupDelay(_ groupName: String) async {
-        guard lifecycleState.isRunning else { return }
-        do {
-            try await proxyStore.testGroupDelay(group: groupName, using: activeMihomoClient)
-        } catch {
-            lastErrorMessage = error.localizedDescription
-        }
+        ensureEndpointsLoadedFromActiveProfile()
+        await proxyStore.testGroupDelayDirect(group: groupName)
     }
 
     public func testProxyDelay(_ proxyName: String) async {
-        guard lifecycleState.isRunning else { return }
-        do {
-            try await proxyStore.testProxyDelay(name: proxyName, using: activeMihomoClient)
-        } catch {
-            lastErrorMessage = error.localizedDescription
+        ensureEndpointsLoadedFromActiveProfile()
+        await proxyStore.testProxyDelayDirect(name: proxyName)
+    }
+
+    private func ensureEndpointsLoadedFromActiveProfile() {
+        guard proxyStore.endpointsByName.isEmpty,
+              let url = activeSourceProfileURL,
+              let yaml = try? String(contentsOf: url, encoding: .utf8) else {
+            return
         }
+        proxyStore.loadEndpointsFromYAML(yaml)
     }
 
     public func startConnectionsStreaming() {
@@ -265,7 +365,7 @@ public final class AppStore: ObservableObject {
         do {
             try await connectionStore.closeConnection(id: id, using: activeMihomoClient)
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorNotice = AppNoticeMapper.map(error)
         }
     }
 
@@ -275,7 +375,7 @@ public final class AppStore: ObservableObject {
             try await connectionStore.closeAll(using: activeMihomoClient)
             logStore.append(level: "info", message: "Closed all active connections.")
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorNotice = AppNoticeMapper.map(error)
         }
     }
 
@@ -285,30 +385,33 @@ public final class AppStore: ObservableObject {
         helperInstallState = helperServiceManager.status()
     }
 
-    public func installHelper() {
-        lastErrorMessage = nil
+    public func installHelper() async {
+        lastErrorNotice = nil
         do {
-            helperInstallState = try helperServiceManager.register()
-            if helperInstallState == .requiresApproval {
-                helperServiceManager.openSystemSettingsLoginItems()
-            }
-            logStore.append(level: "info", message: "Privileged Helper status: \(helperInstallState.displayName)")
+            helperInstallState = try await helperServiceManager.install()
+            logStore.append(level: "info", message: "Installed network service (\(helperInstallState.displayName)).")
+        } catch HelperServiceInstallError.userCancelled {
+            refreshHelperStatus()
         } catch {
-            lastErrorMessage = "Failed to install Privileged Helper: \(error.localizedDescription)"
+            lastErrorNotice = AppNoticeMapper.map(error)
+            logStore.append(level: "error", message: "Helper install failed: \(error.localizedDescription)")
             refreshHelperStatus()
         }
     }
 
     public func uninstallHelper() async {
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         if tunModeEnabled {
             await setTunModeEnabled(false)
         }
         do {
-            helperInstallState = try await helperServiceManager.unregister()
-            logStore.append(level: "info", message: "Uninstalled Privileged Helper.")
+            helperInstallState = try await helperServiceManager.uninstall()
+            logStore.append(level: "info", message: "Uninstalled network service.")
+        } catch HelperServiceInstallError.userCancelled {
+            refreshHelperStatus()
         } catch {
-            lastErrorMessage = "Failed to uninstall Privileged Helper: \(error.localizedDescription)"
+            lastErrorNotice = AppNoticeMapper.map(error)
+            logStore.append(level: "error", message: "Helper uninstall failed: \(error.localizedDescription)")
             refreshHelperStatus()
         }
     }
@@ -317,16 +420,23 @@ public final class AppStore: ObservableObject {
         helperServiceManager.openSystemSettingsLoginItems()
     }
 
-    public func setTunModeEnabled(_ enable: Bool) async {
-        lastErrorMessage = nil
+    public func setTunModeEnabled(
+        _ enable: Bool,
+        persistPreference: Bool = true,
+        skipEligibilityCheck: Bool = false
+    ) async {
+        lastErrorNotice = nil
         if enable {
+            if !skipEligibilityCheck && !systemProxyEnabled {
+                guard await validateAndBindForConnection() else { return }
+            }
             refreshHelperStatus()
             guard helperInstallState == .enabled else {
-                lastErrorMessage = "TUN Mode requires the Privileged Helper to be installed and approved in Settings."
+                lastErrorNotice = .tunHelperRequired
                 return
             }
             guard let binaryURL = AppPaths.resolveMihomoBinaryURL() else {
-                lastErrorMessage = AurelixError.mihomoBinaryNotFound.localizedDescription
+                lastErrorNotice = .kernelUnavailable
                 return
             }
 
@@ -347,21 +457,29 @@ public final class AppStore: ObservableObject {
                     mihomoSocketPath: paths.privilegedSocketPath
                 )
 
-                let version = try await waitForPrivilegedKernelReady()
+                let version = try await waitForKernelReady(client: privilegedMihomoClient, timeout: 6.0)
                 tunModeEnabled = true
+                if persistPreference {
+                    preferredTunModeEnabled = true
+                }
+                syncConnectionGuardLifecycle()
                 lifecycleState = .running(mode: .privileged, version: version.version)
                 logStore.append(level: "info", message: "Mihomo \(version.version) started in Privileged TUN mode.")
 
                 trafficStore.startStreaming(using: privilegedMihomoClient)
                 logStore.startStreaming(using: privilegedMihomoClient, level: logLevel)
+                await proxyStore.applySavedSelections(using: privilegedMihomoClient)
                 try? await proxyStore.refresh(using: privilegedMihomoClient)
             } catch {
                 tunModeEnabled = false
                 lifecycleState = .failed(error.localizedDescription)
-                lastErrorMessage = error.localizedDescription
+                lastErrorNotice = AppNoticeMapper.map(error)
                 logStore.append(level: "error", message: error.localizedDescription)
             }
         } else {
+            if persistPreference {
+                preferredTunModeEnabled = false
+            }
             guard tunModeEnabled else { return }
             lifecycleState = .stopping
             trafficStore.stopStreaming()
@@ -370,7 +488,9 @@ public final class AppStore: ObservableObject {
             proxyStore.clear()
             _ = try? await helperClient.stopMihomo()
             tunModeEnabled = false
+            syncConnectionGuardLifecycle()
             lifecycleState = .stopped
+            loadOfflineProxiesFromActiveProfile()
             logStore.append(level: "info", message: "Disabled Privileged TUN mode.")
 
             if systemProxyEnabled {
@@ -380,7 +500,213 @@ public final class AppStore: ObservableObject {
     }
 
     public func toggleQuickConnect() async {
-        await setSystemProxyEnabled(!systemProxyEnabled)
+        if systemProxyEnabled || tunModeEnabled {
+            // Disconnect without overwriting the user's remembered System Proxy / TUN preferences.
+            if systemProxyEnabled {
+                await setSystemProxyEnabled(false, persistPreference: false)
+            }
+            if tunModeEnabled {
+                await setTunModeEnabled(false, persistPreference: false)
+            }
+        } else {
+            guard await validateAndBindForConnection() else { return }
+
+            // Restore the user's remembered System Proxy / TUN choices.
+            refreshHelperStatus()
+            let shouldEnableTun = preferredTunModeEnabled && tunHelperInstalled
+            let shouldEnableSystemProxy = preferredSystemProxyEnabled || !shouldEnableTun
+
+            if shouldEnableTun {
+                await setTunModeEnabled(true, persistPreference: false, skipEligibilityCheck: true)
+            }
+            if shouldEnableSystemProxy {
+                await setSystemProxyEnabled(true, persistPreference: false, skipEligibilityCheck: true)
+            }
+        }
+    }
+
+    /// Unbinds a device from its plan. If it is this Mac's active device, immediately disconnects
+    /// System Proxy / TUN and stops the kernel while keeping the user signed in.
+    public func unbindDevice(_ device: ClientDevice) async {
+        let isActiveMembershipDevice = device.membershipId == nil
+            || device.membershipId == accountStore.activeMembershipPlan?.membershipId
+        if device.isCurrent && isActiveMembershipDevice && (systemProxyEnabled || tunModeEnabled || lifecycleState.isRunning) {
+            await stopKernel()
+        }
+        await accountStore.revokeDevice(device)
+    }
+
+    /// Validates active plan eligibility (account status, active unexpired plan, traffic quota,
+    /// and per-plan device slot binding via `POST /v1/client/devices`) before allowing a connection.
+    public func validateAndBindForConnection() async -> Bool {
+        guard accountStore.isAuthenticated else { return true }
+
+        if accountStore.accountSummary == nil {
+            await accountStore.refreshAccountAndDevices()
+        }
+
+        guard let summary = accountStore.accountSummary else {
+            return true
+        }
+
+        guard summary.user.status.lowercased() == "active" else {
+            lastErrorNotice = .accountDisabled
+            return false
+        }
+
+        guard let plan = accountStore.activeMembershipPlan,
+              plan.isActive,
+              plan.expiresAt > Date() else {
+            lastErrorNotice = .noActivePlan
+            return false
+        }
+
+        // Check current plan traffic quota + traffic pack balance
+        if let total = plan.monthlyTrafficBytes, total > 0 {
+            let used = plan.usage?.billedTotalBytes ?? plan.usedTrafficBytes ?? 0
+            if used >= total,
+               let traffic = accountStore.trafficAccount,
+               traffic.balanceBytes <= 0 {
+                lastErrorNotice = .planQuotaExhausted(planName: plan.planName)
+                return false
+            }
+        }
+
+        // Bind current device HWID to this plan (idempotent if already bound; enforces per-plan deviceLimit)
+        do {
+            _ = try await accountStore.bindCurrentDevice(to: plan.membershipId)
+            return true
+        } catch AurelixServiceError.deviceLimitExceeded {
+            lastErrorNotice = .deviceLimitExceeded(planName: plan.planName, limit: plan.effectiveDeviceLimit)
+            return false
+        } catch AurelixServiceError.membershipInactive {
+            lastErrorNotice = .planInactive
+            return false
+        } catch AurelixServiceError.httpError(let statusCode, _, _) where statusCode == 404 {
+            // Backward compatibility while Control is rolling out POST /v1/client/devices
+            return true
+        } catch {
+            lastErrorNotice = AppNoticeMapper.map(error)
+            return false
+        }
+    }
+
+    // MARK: - Foreground Sync & Active Connection Guard (Remote Kick Enforcement)
+
+    /// Called when the app returns to the foreground (e.g. after unbinding a device on the web portal).
+    public func handleAppDidBecomeActive() async {
+        refreshHelperStatus()
+        guard accountStore.isAuthenticated else { return }
+
+        if let lastRefresh = accountStore.lastAccountRefreshAt,
+           Date().timeIntervalSince(lastRefresh) < Self.foregroundSyncMinIntervalSeconds {
+            return
+        }
+
+        if systemProxyEnabled || tunModeEnabled {
+            await enforceActiveConnectionPolicy()
+        } else {
+            _ = await accountStore.refreshAccountAndDevices(silent: true)
+        }
+    }
+
+    private func syncConnectionGuardLifecycle() {
+        if (systemProxyEnabled || tunModeEnabled) && accountStore.isAuthenticated {
+            startConnectionGuardIfNeeded()
+        } else {
+            stopConnectionGuard()
+        }
+    }
+
+    private func startConnectionGuardIfNeeded() {
+        guard connectionGuardTask == nil else { return }
+        connectionGuardTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(Self.connectionGuardIntervalSeconds))
+                guard !Task.isCancelled else { break }
+                await self?.enforceActiveConnectionPolicy()
+            }
+        }
+    }
+
+    private func stopConnectionGuard() {
+        connectionGuardTask?.cancel()
+        connectionGuardTask = nil
+    }
+
+    /// Authoritatively checks whether the active connection is still permitted by Control
+    /// (current device still bound, account active, plan active & unexpired, traffic not exhausted).
+    /// Transient network errors are ignored so users are never falsely disconnected.
+    private func enforceActiveConnectionPolicy() async {
+        guard accountStore.isAuthenticated, (systemProxyEnabled || tunModeEnabled) else {
+            stopConnectionGuard()
+            return
+        }
+
+        let refreshed = await accountStore.refreshAccountAndDevices(silent: true)
+        guard refreshed else { return }
+
+        await evaluateActiveConnectionPolicyNow()
+    }
+
+    /// Evaluates the currently cached `accountStore` state against active connection policy
+    /// (called after heartbeat refresh or manual Refresh button).
+    public func evaluateActiveConnectionPolicyNow() async {
+        guard accountStore.isAuthenticated, (systemProxyEnabled || tunModeEnabled) else {
+            return
+        }
+
+        guard let summary = accountStore.accountSummary else { return }
+
+        if summary.user.status.lowercased() != "active" {
+            await disconnectDueToPolicy(.autoDisconnectedAccountDisabled)
+            return
+        }
+
+        guard let plan = accountStore.activeMembershipPlan,
+              plan.isActive,
+              plan.expiresAt > Date() else {
+            await disconnectDueToPolicy(.autoDisconnectedPlanExpired)
+            return
+        }
+
+        if let total = plan.monthlyTrafficBytes, total > 0 {
+            let used = plan.usage?.billedTotalBytes ?? plan.usedTrafficBytes ?? 0
+            if used >= total,
+               let traffic = accountStore.trafficAccount,
+               traffic.balanceBytes <= 0 {
+                await disconnectDueToPolicy(.autoDisconnectedQuotaExhausted(planName: plan.planName))
+                return
+            }
+        }
+
+        // Verify this Mac is still bound to the active plan (remote kick detection).
+        let planDevices = accountStore.devices(for: plan.membershipId)
+        let isExplicitlyZero = (plan.boundDeviceCount == 0)
+        if isExplicitlyZero || !planDevices.contains(where: \.isCurrent) {
+            await disconnectDueToPolicy(.autoDisconnectedDeviceUnbound(planName: plan.planName))
+            return
+        }
+    }
+
+    private func disconnectDueToPolicy(_ notice: AppNotice) async {
+        logStore.append(level: "warning", message: "Auto-disconnected due to policy: \(notice)")
+        // Detach the heartbeat task first, then perform the full teardown in an uncancelled
+        // MainActor task so turning off System Proxy never cancels TUN or kernel shutdown.
+        stopConnectionGuard()
+
+        await Task { @MainActor in
+            if systemProxyEnabled {
+                await setSystemProxyEnabled(false, persistPreference: false)
+            }
+            if tunModeEnabled {
+                await setTunModeEnabled(false, persistPreference: false)
+            }
+            if lifecycleState.isRunning {
+                await stopKernel()
+            }
+            lastErrorNotice = notice
+        }.value
     }
 
     /// Safely disconnects System Proxy / TUN and stops the kernel before signing out,
@@ -399,7 +725,7 @@ public final class AppStore: ObservableObject {
             try await activeMihomoClient.patchConfigs(MihomoConfigPatch(allowLan: enabled))
             logStore.append(level: "info", message: "Updated Allow LAN to \(enabled ? "enabled" : "disabled").")
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorNotice = AppNoticeMapper.map(error)
         }
     }
 
@@ -411,13 +737,13 @@ public final class AppStore: ObservableObject {
             logStore.startStreaming(using: activeMihomoClient, level: level)
             logStore.append(level: "info", message: "Updated log level to '\(level)'.")
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorNotice = AppNoticeMapper.map(error)
         }
     }
 
     public func setMixedPort(_ port: Int) async {
         guard (1024...65535).contains(port) else {
-            lastErrorMessage = "Port must be between 1024 and 65535."
+            lastErrorNotice = .invalidPortRange
             return
         }
         mixedPort = port
@@ -429,7 +755,7 @@ public final class AppStore: ObservableObject {
             }
             logStore.append(level: "info", message: "Updated mixed port to \(port).")
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorNotice = AppNoticeMapper.map(error)
         }
     }
 
@@ -438,7 +764,7 @@ public final class AppStore: ObservableObject {
     }
 
     public func setLaunchAtLogin(_ enabled: Bool) {
-        lastErrorMessage = nil
+        lastErrorNotice = nil
         do {
             if enabled {
                 try SMAppService.mainApp.register()
@@ -447,12 +773,20 @@ public final class AppStore: ObservableObject {
             }
             refreshLaunchAtLoginStatus()
         } catch {
-            lastErrorMessage = "Launch at Login update failed: \(error.localizedDescription)"
+            lastErrorNotice = .launchAtLoginFailed(detail: error.localizedDescription)
             refreshLaunchAtLoginStatus()
         }
     }
 
     // MARK: - Internals
+
+    private func loadOfflineProxiesFromActiveProfile() {
+        guard let url = activeSourceProfileURL,
+              let yaml = try? String(contentsOf: url, encoding: .utf8) else {
+            return
+        }
+        proxyStore.loadFromYAML(yaml)
+    }
 
     private func prepareRuntimeConfig(
         tunEnabled: Bool? = nil,
@@ -480,13 +814,13 @@ public final class AppStore: ObservableObject {
         try runtimeYAML.write(to: paths.runtimeConfigFile, atomically: true, encoding: .utf8)
     }
 
-    private func waitForPrivilegedKernelReady(timeout: TimeInterval = 6.0) async throws -> MihomoVersion {
+    private func waitForKernelReady(client: MihomoClient, timeout: TimeInterval = 6.0) async throws -> MihomoVersion {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if let version = try? await privilegedMihomoClient.getVersion() {
+            if let version = try? await client.getVersion() {
                 return version
             }
-            try await Task.sleep(nanoseconds: 150_000_000)
+            try await Task.sleep(nanoseconds: 120_000_000)
         }
         throw AurelixError.kernelNotReady
     }

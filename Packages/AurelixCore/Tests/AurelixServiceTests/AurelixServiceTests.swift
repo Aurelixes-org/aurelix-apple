@@ -69,7 +69,23 @@ private actor CountingRefreshAPI: AurelixAPIProtocol {
         throw AurelixServiceError.unauthorized(nil)
     }
 
+    func fetchTrafficAccount(accessToken: String) async throws -> TrafficAccountSummary? { nil }
+
     func fetchDevices(accessToken: String) async throws -> [ClientDevice] { [] }
+    func bindDevice(membershipId: String, device: DeviceMetadata, accessToken: String) async throws -> ClientDevice {
+        ClientDevice(
+            id: UUID().uuidString,
+            membershipId: membershipId,
+            hwid: device.hwid,
+            deviceName: device.deviceName,
+            osVersion: device.osVersion,
+            arch: device.arch,
+            appVersion: device.appVersion,
+            lastSeenAt: Date(),
+            createdAt: Date(),
+            isCurrent: true
+        )
+    }
     func revokeDevice(deviceId: String, accessToken: String) async throws {}
 
     func fetchSubscription(membershipId: String, accessToken: String, ifNoneMatch: String?) async throws -> SubscriptionFetchResult {

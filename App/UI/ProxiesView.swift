@@ -2,70 +2,86 @@ import AppState
 import AurelixShared
 import SwiftUI
 
+private enum ProxySortOrder: CaseIterable {
+    case original
+    case latency
+    case name
+
+    var next: ProxySortOrder {
+        switch self {
+        case .original: return .latency
+        case .latency: return .name
+        case .name: return .original
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .original: return "line.3.horizontal.decrease"
+        case .latency: return "speedometer"
+        case .name: return "textformat.abc"
+        }
+    }
+}
+
 struct ProxiesView: View {
     @ObservedObject var appStore: AppStore
     @ObservedObject var proxyStore: ProxyStore
     @EnvironmentObject private var i18n: I18nStore
 
-    @State private var searchText = ""
-    @State private var selectedGroupName: String?
+    @State private var expandedGroups: Set<String> = []
+    @State private var initializedExpansion = false
+    @State private var searchVisibleGroups: Set<String> = []
+    @State private var searchByGroup: [String: String] = [:]
+    @State private var sortOrder: ProxySortOrder = .original
 
     var body: some View {
         VStack(spacing: 0) {
             headerBar
             Rectangle().fill(AurelixTheme.rule).frame(height: 1)
 
-            if !appStore.lifecycleState.isRunning {
-                emptyState(
-                    icon: "bolt.slash",
-                    title: i18n.text(.proxiesEmptyKernelTitle),
-                    subtitle: i18n.text(.proxiesEmptyKernelSubtitle)
-                )
-            } else if proxyStore.groups.isEmpty {
+            if proxyStore.groups.isEmpty {
                 emptyState(
                     icon: "tray",
                     title: i18n.text(.proxiesEmptyGroupsTitle),
                     subtitle: i18n.text(.proxiesEmptyGroupsSubtitle)
                 )
             } else {
-                contentList
+                ScrollView {
+                    LazyVStack(spacing: 14) {
+                        ForEach(proxyStore.groups) { group in
+                            groupAccordionCard(group)
+                        }
+                    }
+                    .padding(18)
+                }
             }
         }
         .onAppear {
-            if selectedGroupName == nil {
-                selectedGroupName = proxyStore.groups.first?.name
-            }
+            seedDefaultExpansionIfNeeded()
         }
-        .onChange(of: proxyStore.groups.map(\.name)) { names in
-            if let current = selectedGroupName, !names.contains(current) {
-                selectedGroupName = names.first
-            } else if selectedGroupName == nil {
-                selectedGroupName = names.first
-            }
+        .onChange(of: proxyStore.groups.map(\.name)) { _ in
+            seedDefaultExpansionIfNeeded()
         }
     }
 
+    // MARK: - Top Header Bar (Routing Mode + Refresh)
+
     private var headerBar: some View {
-        HStack(spacing: 10) {
-            VantageSearchField(placeholder: i18n.text(.proxiesSearchPlaceholder), text: $searchText)
-                .frame(maxWidth: 260)
+        HStack(spacing: 12) {
+            VantageSegmentedControl(
+                options: ProxyMode.allCases,
+                selection: Binding(
+                    get: { appStore.proxyMode },
+                    set: { newMode in
+                        Task { await appStore.setProxyMode(newMode) }
+                    }
+                )
+            ) { mode in
+                localizedProxyMode(mode)
+            }
 
             Spacer()
-
-            if let group = activeGroup {
-                Button {
-                    Task { await appStore.testGroupDelay(group.name) }
-                } label: {
-                    Label(
-                        proxyStore.testingGroupName == group.name
-                            ? i18n.text(.proxiesTesting)
-                            : i18n.text(.proxiesTestGroup),
-                        systemImage: "speedometer"
-                    )
-                }
-                .buttonStyle(VantagePrimaryButtonStyle(compact: true))
-                .disabled(proxyStore.testingGroupName != nil)
-            }
 
             Button {
                 Task { await appStore.refreshProxies() }
@@ -73,86 +89,164 @@ struct ProxiesView: View {
                 Label(i18n.text(.refresh), systemImage: "arrow.clockwise")
             }
             .buttonStyle(VantageSecondaryButtonStyle(compact: true))
-            .disabled(!appStore.lifecycleState.isRunning || proxyStore.isLoading)
+            .disabled(proxyStore.isLoading || appStore.accountStore.isBusy)
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .background(AurelixTheme.surface)
+        .frame(height: AurelixTheme.topBarHeight)
+        .background(AurelixTheme.canvas.ignoresSafeArea(edges: .top))
     }
 
-    private var activeGroup: MihomoProxyNode? {
-        if let name = selectedGroupName,
-           let match = proxyStore.groups.first(where: { $0.name == name }) {
-            return match
-        }
-        return proxyStore.groups.first
-    }
+    // MARK: - Collapsible Group Card (Clash Verge Layout in Vantage Style)
 
-    private var contentList: some View {
-        HStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 4) {
-                    ForEach(proxyStore.groups) { group in
-                        let isSelected = activeGroup?.name == group.name
-                        Button {
-                            selectedGroupName = group.name
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack {
-                                    Text(group.name)
-                                        .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                                        .foregroundStyle(isSelected ? AurelixTheme.ink : AurelixTheme.inkSecondary)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Text(group.type)
-                                        .font(.system(size: 10, design: .monospaced))
-                                        .foregroundStyle(AurelixTheme.inkMuted)
-                                }
-                                if let now = group.now {
-                                    Text(now)
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(isSelected ? AurelixTheme.accent : AurelixTheme.inkMuted)
-                                        .lineLimit(1)
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(
-                                isSelected ? AurelixTheme.surfaceElevated : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            )
+    private func groupAccordionCard(_ group: MihomoProxyNode) -> some View {
+        let isExpanded = expandedGroups.contains(group.name)
+        let nodes = displayedNodes(in: group)
+        let totalCount = group.all?.count ?? 0
+        let isSearching = searchVisibleGroups.contains(group.name)
+
+        return VStack(spacing: 0) {
+            // Group Header Row
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(group.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(AurelixTheme.ink)
+
+                    HStack(spacing: 8) {
+                        Text(group.type)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(AurelixTheme.accentText)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(AurelixTheme.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(isSelected ? AurelixTheme.ruleStrong : Color.clear, lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(AurelixTheme.accentText.opacity(0.25), lineWidth: 1)
                             )
-                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                        if let now = group.now {
+                            Text(ProxyRegionFlag.displayName(for: now))
+                                .font(.system(size: 12))
+                                .foregroundStyle(AurelixTheme.inkSecondary)
+                                .lineLimit(1)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
-                .padding(10)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    toggleExpand(group.name)
+                }
+
+                Spacer()
+
+                // Compact Action Icons
+                HStack(spacing: 6) {
+                    if proxyStore.testingGroupName == group.name {
+                        HStack(spacing: 5) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text(i18n.text(.proxiesTesting))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(AurelixTheme.accentText)
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(height: 24)
+                        .background(AurelixTheme.accent.opacity(0.16), in: Capsule())
+                    } else {
+                        GroupIconButton(
+                            systemImage: "wifi",
+                            helpText: i18n.text(.proxiesTestGroup),
+                            disabled: proxyStore.testingGroupName != nil
+                        ) {
+                            Task { await appStore.testGroupDelay(group.name) }
+                        }
+                    }
+
+                    GroupIconButton(
+                        systemImage: sortOrder.systemImage,
+                        helpText: i18n.isChinese ? "切换排序" : "Cycle sort order",
+                        isActive: sortOrder != .original
+                    ) {
+                        sortOrder = sortOrder.next
+                    }
+
+                    GroupIconButton(
+                        systemImage: "magnifyingglass",
+                        helpText: i18n.text(.proxiesSearchPlaceholder),
+                        isActive: isSearching
+                    ) {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            if isSearching {
+                                searchVisibleGroups.remove(group.name)
+                                searchByGroup[group.name] = ""
+                            } else {
+                                searchVisibleGroups.insert(group.name)
+                                expandedGroups.insert(group.name)
+                            }
+                        }
+                    }
+
+                    // Node count pill
+                    Text("\(totalCount)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(AurelixTheme.accentText)
+                        .padding(.horizontal, 8)
+                        .frame(height: 22)
+                        .background(AurelixTheme.accent.opacity(0.18), in: Capsule())
+
+                    GroupIconButton(
+                        systemImage: isExpanded ? "chevron.up" : "chevron.down",
+                        helpText: isExpanded ? (i18n.isChinese ? "收起" : "Collapse") : (i18n.isChinese ? "展开" : "Expand")
+                    ) {
+                        toggleExpand(group.name)
+                    }
+                }
             }
-            .frame(width: 215)
-            .background(AurelixTheme.surface)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
 
-            Rectangle().fill(AurelixTheme.rule).frame(width: 1)
+            if isExpanded {
+                if proxyStore.testingGroupName == group.name {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                        .tint(AurelixTheme.accentText)
+                        .frame(height: 2)
+                } else {
+                    Rectangle()
+                        .fill(AurelixTheme.rule)
+                        .frame(height: 1)
+                }
 
-            if let group = activeGroup {
-                let filteredNodes = filteredNodeNames(in: group)
-                ScrollView {
+                VStack(spacing: 12) {
+                    if isSearching {
+                        VantageSearchField(
+                            placeholder: i18n.text(.proxiesSearchPlaceholder),
+                            text: Binding(
+                                get: { searchByGroup[group.name] ?? "" },
+                                set: { searchByGroup[group.name] = $0 }
+                            )
+                        )
+                    }
+
                     LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 215, maximum: 320), spacing: 10)],
+                        columns: [
+                            GridItem(.flexible(minimum: 220), spacing: 10),
+                            GridItem(.flexible(minimum: 220), spacing: 10),
+                        ],
                         spacing: 10
                     ) {
-                        ForEach(filteredNodes, id: \.self) { nodeName in
-                            ProxyNodeCard(
+                        ForEach(nodes, id: \.self) { nodeName in
+                            let nodeObj = proxyStore.nodesByName[nodeName]
+                            CompactProxyNodeCard(
                                 nodeName: nodeName,
-                                nodeType: proxyStore.nodesByName[nodeName]?.type,
+                                subtitleNow: nodeObj?.isGroup == true ? nodeObj?.now : nil,
+                                nodeType: formatNodeType(nodeObj?.type),
                                 isSelected: group.now == nodeName,
                                 delay: proxyStore.delays[nodeName],
-                                isTesting: proxyStore.testingProxyName == nodeName,
+                                isTesting: proxyStore.testingProxyName == nodeName || proxyStore.testingGroupName == group.name,
                                 isFavorite: proxyStore.isFavorite(proxy: nodeName, in: group.name),
-                                pingLabel: i18n.text(.proxiesPing),
+                                canTestDelay: true,
                                 timeoutLabel: i18n.text(.proxiesTimeout),
                                 favoriteHelp: proxyStore.isFavorite(proxy: nodeName, in: group.name)
                                     ? i18n.text(.proxiesUnpinFavoriteHelp)
@@ -170,17 +264,81 @@ struct ProxiesView: View {
                             )
                         }
                     }
-                    .padding(18)
                 }
+                .padding(14)
+            }
+        }
+        .background(AurelixTheme.surface, in: RoundedRectangle(cornerRadius: AurelixTheme.panelRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: AurelixTheme.panelRadius, style: .continuous)
+                .strokeBorder(AurelixTheme.rule, lineWidth: 1)
+        )
+    }
+
+    // MARK: - Helpers
+
+    private func seedDefaultExpansionIfNeeded() {
+        guard !initializedExpansion, let first = proxyStore.groups.first else { return }
+        expandedGroups.insert(first.name)
+        initializedExpansion = true
+    }
+
+    private func toggleExpand(_ groupName: String) {
+        withAnimation(.easeOut(duration: 0.16)) {
+            if expandedGroups.contains(groupName) {
+                expandedGroups.remove(groupName)
+            } else {
+                expandedGroups.insert(groupName)
             }
         }
     }
 
-    private func filteredNodeNames(in group: MihomoProxyNode) -> [String] {
-        let all = group.all ?? []
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return all }
-        return all.filter { $0.localizedCaseInsensitiveContains(query) }
+    private func displayedNodes(in group: MihomoProxyNode) -> [String] {
+        var list = group.all ?? []
+        let query = (searchByGroup[group.name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty {
+            list = list.filter { $0.localizedCaseInsensitiveContains(query) }
+        }
+
+        switch sortOrder {
+        case .original:
+            return list
+        case .name:
+            return list.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        case .latency:
+            return list.sorted { lhs, rhs in
+                let lDelay = proxyStore.delays[lhs] ?? Int.max
+                let rDelay = proxyStore.delays[rhs] ?? Int.max
+                let lVal = lDelay > 0 ? lDelay : Int.max - 1
+                let rVal = rDelay > 0 ? rDelay : Int.max - 1
+                if lVal != rVal { return lVal < rVal }
+                return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
+            }
+        }
+    }
+
+    private func formatNodeType(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        switch raw.lowercased() {
+        case "vless": return "Vless"
+        case "vmess": return "VMess"
+        case "hysteria2": return "Hysteria2"
+        case "trojan": return "Trojan"
+        case "ss", "shadowsocks": return "Shadowsocks"
+        case "urltest": return "URLTest"
+        case "selector": return "Selector"
+        case "direct": return "Direct"
+        case "reject": return "Reject"
+        default: return raw
+        }
+    }
+
+    private func localizedProxyMode(_ mode: ProxyMode) -> String {
+        switch mode {
+        case .rule: return i18n.text(.proxyModeRule)
+        case .global: return i18n.text(.proxyModeGlobal)
+        case .direct: return i18n.text(.proxyModeDirect)
+        }
     }
 
     private func emptyState(icon: String, title: String, subtitle: String) -> some View {
@@ -197,20 +355,57 @@ struct ProxiesView: View {
                 .foregroundStyle(AurelixTheme.inkMuted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 340)
+
+            Button {
+                Task { await appStore.refreshProxies() }
+            } label: {
+                Label(i18n.text(.planSyncAndApply), systemImage: "arrow.triangle.2.circlepath")
+            }
+            .buttonStyle(VantagePrimaryButtonStyle(compact: true))
+            .disabled(appStore.accountStore.isBusy)
+            .padding(.top, 4)
+
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-private struct ProxyNodeCard: View {
+private struct GroupIconButton: View {
+    let systemImage: String
+    let helpText: String
+    var isActive: Bool = false
+    var disabled: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(isActive ? AurelixTheme.accentText : AurelixTheme.inkSecondary)
+                .frame(width: 26, height: 26)
+                .background(
+                    isActive ? AurelixTheme.accent.opacity(0.16) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1.0)
+        .help(helpText)
+    }
+}
+
+private struct CompactProxyNodeCard: View {
     let nodeName: String
+    let subtitleNow: String?
     let nodeType: String?
     let isSelected: Bool
     let delay: Int?
     let isTesting: Bool
     let isFavorite: Bool
-    let pingLabel: String
+    let canTestDelay: Bool
     let timeoutLabel: String
     let favoriteHelp: String
     let testHelp: String
@@ -218,42 +413,60 @@ private struct ProxyNodeCard: View {
     let onTestDelay: () -> Void
     let onToggleFavorite: () -> Void
 
+    @State private var isHovered = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 7) {
-                Circle()
-                    .fill(isSelected ? AurelixTheme.accent : AurelixTheme.ruleStrong)
-                    .frame(width: 7, height: 7)
-                    .padding(.top, 5)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    if !ProxyRegionFlag.containsFlagEmoji(nodeName),
+                       let flag = ProxyRegionFlag.flag(for: nodeName) {
+                        Text(flag)
+                            .font(.system(size: 14))
+                    }
 
-                Text(nodeName)
-                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(AurelixTheme.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 4)
-
-                Button(action: onToggleFavorite) {
-                    Image(systemName: isFavorite ? "star.fill" : "star")
-                        .font(.system(size: 11))
-                        .foregroundStyle(isFavorite ? AurelixTheme.warning : AurelixTheme.inkMuted)
+                    Text(nodeName)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(AurelixTheme.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                .buttonStyle(.plain)
-                .help(favoriteHelp)
+
+                HStack(spacing: 6) {
+                    if let subtitleNow {
+                        Text(ProxyRegionFlag.displayName(for: subtitleNow))
+                            .font(.system(size: 11))
+                            .foregroundStyle(AurelixTheme.inkSecondary)
+                            .lineLimit(1)
+                    }
+
+                    if let nodeType {
+                        Text(nodeType)
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(AurelixTheme.inkSecondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(AurelixTheme.surfaceControl, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .strokeBorder(AurelixTheme.rule, lineWidth: 1)
+                            )
+                    }
+                }
             }
 
-            HStack {
-                if let nodeType {
-                    Text(nodeType)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(AurelixTheme.inkMuted)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(AurelixTheme.surfaceControl, in: Capsule())
-                }
+            Spacer(minLength: 4)
 
-                Spacer()
+            HStack(spacing: 8) {
+                if isFavorite || isHovered {
+                    Button(action: onToggleFavorite) {
+                        Image(systemName: isFavorite ? "star.fill" : "star")
+                            .font(.system(size: 11))
+                            .foregroundStyle(isFavorite ? AurelixTheme.warning : AurelixTheme.inkMuted)
+                    }
+                    .buttonStyle(.plain)
+                    .help(favoriteHelp)
+                }
 
                 Button(action: onTestDelay) {
                     if isTesting {
@@ -261,39 +474,53 @@ private struct ProxyNodeCard: View {
                             .controlSize(.mini)
                     } else if let delay {
                         Text(delay > 0 ? "\(delay) ms" : timeoutLabel)
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(delayColor(delay))
                     } else {
-                        Text(pingLabel)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(AurelixTheme.inkMuted)
+                        Image(systemName: "bolt.horizontal")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(isHovered ? AurelixTheme.inkSecondary : AurelixTheme.inkMuted.opacity(0.65))
                     }
                 }
                 .buttonStyle(.plain)
+                .disabled(!canTestDelay)
                 .help(testHelp)
             }
         }
-        .padding(12)
+        .padding(.leading, isSelected ? 13 : 12)
+        .padding(.trailing, 12)
+        .padding(.vertical, 10)
         .background(
-            isSelected ? AurelixTheme.surfaceElevated : AurelixTheme.surface,
-            in: RoundedRectangle(cornerRadius: AurelixTheme.cardRadius, style: .continuous)
+            isSelected ? AurelixTheme.accent.opacity(0.14) : AurelixTheme.surfaceElevated,
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
+        .overlay(alignment: .leading) {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(AurelixTheme.accentText)
+                    .frame(width: 3)
+                    .padding(.vertical, 4)
+            }
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: AurelixTheme.cardRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(
-                    isSelected ? AurelixTheme.accent.opacity(0.65) : AurelixTheme.rule,
+                    isSelected ? AurelixTheme.accentText.opacity(0.45) : AurelixTheme.rule,
                     lineWidth: 1
                 )
         )
-        .contentShape(RoundedRectangle(cornerRadius: AurelixTheme.cardRadius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .onHover { hovering in
+            isHovered = hovering
+        }
         .onTapGesture(perform: onSelect)
     }
 
     private func delayColor(_ delay: Int) -> Color {
         if delay <= 0 { return AurelixTheme.inkMuted }
         if delay < 120 { return AurelixTheme.success }
-        if delay < 300 { return AurelixTheme.warning }
+        if delay < 250 { return AurelixTheme.warning }
         return AurelixTheme.danger
     }
 }

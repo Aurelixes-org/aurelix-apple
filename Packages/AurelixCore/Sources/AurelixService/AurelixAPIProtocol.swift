@@ -46,7 +46,9 @@ public protocol AurelixAPIProtocol: Sendable {
     func logout(accessToken: String?, refreshToken: String?, hwid: String) async throws
 
     func fetchAccountSummary(accessToken: String) async throws -> AccountSummary
+    func fetchTrafficAccount(accessToken: String) async throws -> TrafficAccountSummary?
     func fetchDevices(accessToken: String) async throws -> [ClientDevice]
+    func bindDevice(membershipId: String, device: DeviceMetadata, accessToken: String) async throws -> ClientDevice
     func revokeDevice(deviceId: String, accessToken: String) async throws
 
     func fetchSubscription(

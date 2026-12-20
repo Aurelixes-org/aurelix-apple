@@ -104,6 +104,119 @@ final class MihomoCoreTests: XCTestCase {
         }
         XCTAssertEqual(samples.first, MihomoTrafficSample(up: 1234, down: 5678))
     }
+
+    func testYAMLProxyParserBlockAndFlowStyles() {
+        let yaml = """
+        mixed-port: 7890
+        mode: rule
+        proxies:
+          - name: "HK 01"
+            type: vless
+            server: hk1.example.com
+            port: 443
+          - { name: "JP 01", type: hysteria2, server: jp1.example.com, port: 443 }
+        proxy-groups:
+          - name: PROXY
+            type: select
+            proxies:
+              - "HK 01"
+              - "JP 01"
+              - DIRECT
+          - { name: Auto, type: url-test, proxies: ["HK 01", "JP 01"] }
+        rules:
+          - MATCH,PROXY
+        """
+
+        let parsed = MihomoYAMLProxyParser.parse(yaml: yaml)
+        XCTAssertEqual(parsed.groups.count, 2)
+        XCTAssertEqual(parsed.groups[0].name, "PROXY")
+        XCTAssertEqual(parsed.groups[0].type, "Selector")
+        XCTAssertEqual(parsed.groups[0].all, ["HK 01", "JP 01", "DIRECT"])
+        XCTAssertEqual(parsed.groups[1].name, "Auto")
+        XCTAssertEqual(parsed.groups[1].type, "URLTest")
+        XCTAssertEqual(parsed.nodesByName["HK 01"]?.type, "vless")
+        XCTAssertEqual(parsed.nodesByName["JP 01"]?.type, "hysteria2")
+        XCTAssertEqual(parsed.endpointsByName["HK 01"]?.server, "hk1.example.com")
+        XCTAssertEqual(parsed.endpointsByName["HK 01"]?.port, 443)
+        XCTAssertEqual(parsed.endpointsByName["HK 01"]?.isQUICBased, false)
+        XCTAssertEqual(parsed.endpointsByName["JP 01"]?.server, "jp1.example.com")
+        XCTAssertEqual(parsed.endpointsByName["JP 01"]?.port, 443)
+        XCTAssertEqual(parsed.endpointsByName["JP 01"]?.isQUICBased, true)
+    }
+
+    func testDirectNodeLatencyProberTCPAndUDP() async throws {
+        // 1. Local TCP loopback listener
+        let tcpFD = socket(AF_INET, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(tcpFD, 0)
+        defer { close(tcpFD) }
+        var tcpAddr = sockaddr_in()
+        tcpAddr.sin_family = sa_family_t(AF_INET)
+        tcpAddr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        tcpAddr.sin_port = 0
+        let bindRes = withUnsafePointer(to: &tcpAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(tcpFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        XCTAssertEqual(bindRes, 0)
+        XCTAssertEqual(listen(tcpFD, 4), 0)
+        var boundLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &tcpAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(tcpFD, $0, &boundLen)
+            }
+        }
+        let tcpPort = UInt16(bigEndian: tcpAddr.sin_port)
+
+        let tcpRTT = await DirectNodeLatencyProber.probeTCP(host: "127.0.0.1", port: tcpPort, timeoutMs: 2000)
+        XCTAssertGreaterThan(tcpRTT, 0)
+        XCTAssertLessThan(tcpRTT, 500)
+
+        // 2. Local UDP loopback responder (simulates QUIC Version Negotiation reply)
+        let udpFD = socket(AF_INET, SOCK_DGRAM, 0)
+        XCTAssertGreaterThanOrEqual(udpFD, 0)
+        defer { close(udpFD) }
+        var udpAddr = sockaddr_in()
+        udpAddr.sin_family = sa_family_t(AF_INET)
+        udpAddr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        udpAddr.sin_port = 0
+        let udpBind = withUnsafePointer(to: &udpAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(udpFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        XCTAssertEqual(udpBind, 0)
+        var udpLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &udpAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(udpFD, $0, &udpLen)
+            }
+        }
+        let udpPort = UInt16(bigEndian: udpAddr.sin_port)
+
+        DispatchQueue.global().async {
+            var buf = [UInt8](repeating: 0, count: 2048)
+            var peer = sockaddr_in()
+            var peerLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let n = withUnsafeMutablePointer(to: &peer) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    recvfrom(udpFD, &buf, buf.count, 0, $0, &peerLen)
+                }
+            }
+            if n > 0 {
+                let reply: [UInt8] = [0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+                _ = withUnsafePointer(to: &peer) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        sendto(udpFD, reply, reply.count, 0, $0, peerLen)
+                    }
+                }
+            }
+        }
+
+        let udpRTT = await DirectNodeLatencyProber.probeQUICUDP(host: "127.0.0.1", port: udpPort, timeoutMs: 2000)
+        XCTAssertGreaterThan(udpRTT, 0)
+        XCTAssertLessThan(udpRTT, 500)
+    }
 }
 
 private final class LocalMockUDSServer: @unchecked Sendable {

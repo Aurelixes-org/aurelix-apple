@@ -6,6 +6,7 @@ public enum AurelixServiceError: LocalizedError, Sendable, Equatable {
     case pkceVerificationFailed
     case oauthStateMismatch
     case deviceLimitExceeded(String?)
+    case membershipInactive(String?)
     case tokenReuseDetected
     case clientUpgradeRequired(String)
     case unauthorized(String?)
@@ -29,7 +30,9 @@ public enum AurelixServiceError: LocalizedError, Sendable, Equatable {
         case .oauthStateMismatch:
             return "OAuth state mismatch. The sign-in attempt was rejected for your security."
         case .deviceLimitExceeded(let message):
-            return message ?? "Device limit reached. Remove an existing device before signing in on this Mac."
+            return message ?? "Device limit reached for this plan. Unbind an existing device or switch to another plan."
+        case .membershipInactive(let message):
+            return message ?? "This plan is no longer active."
         case .tokenReuseDetected:
             return "Session security alert: a previously rotated refresh token was reused. Please sign in again."
         case .clientUpgradeRequired(let message):
@@ -424,6 +427,8 @@ public struct SubscriptionPlan: Codable, Sendable, Equatable, Identifiable {
     public let usage: UsageSummary?
     public let rotatedAt: Date?
     public let nextRotationAt: Date?
+    public let deviceLimit: Int?
+    public let boundDeviceCount: Int?
 
     public init(
         membershipId: String,
@@ -441,7 +446,9 @@ public struct SubscriptionPlan: Codable, Sendable, Equatable, Identifiable {
         serviceState: MembershipServiceState? = nil,
         usage: UsageSummary? = nil,
         rotatedAt: Date? = nil,
-        nextRotationAt: Date? = nil
+        nextRotationAt: Date? = nil,
+        deviceLimit: Int? = nil,
+        boundDeviceCount: Int? = nil
     ) {
         self.membershipId = membershipId
         self.planId = planId
@@ -459,6 +466,8 @@ public struct SubscriptionPlan: Codable, Sendable, Equatable, Identifiable {
         self.usage = usage
         self.rotatedAt = rotatedAt
         self.nextRotationAt = nextRotationAt
+        self.deviceLimit = deviceLimit
+        self.boundDeviceCount = boundDeviceCount
     }
 
     public var isActive: Bool {
@@ -467,6 +476,52 @@ public struct SubscriptionPlan: Codable, Sendable, Equatable, Identifiable {
         }
         return status == .applied || status == .partial
     }
+
+    /// `nil` or `0` means unlimited devices; positive integer is the hard device cap for this plan.
+    public var effectiveDeviceLimit: Int? {
+        guard let deviceLimit, deviceLimit > 0 else { return nil }
+        return deviceLimit
+    }
+}
+
+public struct TrafficPackEntry: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { operationId }
+
+    public let operationId: String
+    public let deltaBytes: Int64
+    public let remainingBytes: Int64
+    public let createdAt: Date
+
+    public init(
+        operationId: String,
+        deltaBytes: Int64,
+        remainingBytes: Int64,
+        createdAt: Date
+    ) {
+        self.operationId = operationId
+        self.deltaBytes = max(0, deltaBytes)
+        self.remainingBytes = max(0, remainingBytes)
+        self.createdAt = createdAt
+    }
+
+    public var usedBytes: Int64 {
+        max(0, deltaBytes - remainingBytes)
+    }
+
+    public var usageFraction: Double {
+        guard deltaBytes > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(usedBytes) / Double(deltaBytes)))
+    }
+}
+
+public struct TrafficAccountSummary: Codable, Sendable, Equatable {
+    public let balanceBytes: Int64
+    public let entries: [TrafficPackEntry]
+
+    public init(balanceBytes: Int64, entries: [TrafficPackEntry]) {
+        self.balanceBytes = max(0, balanceBytes)
+        self.entries = entries
+    }
 }
 
 public struct AccountSummary: Codable, Sendable, Equatable {
@@ -474,17 +529,20 @@ public struct AccountSummary: Codable, Sendable, Equatable {
     public let subscription: SubscriptionCredentials?
     public let memberships: [SubscriptionPlan]
     public let deviceLimit: Int?
+    public let traffic: TrafficAccountSummary?
 
     public init(
         user: UserProfile,
         subscription: SubscriptionCredentials?,
         memberships: [SubscriptionPlan],
-        deviceLimit: Int? = nil
+        deviceLimit: Int? = nil,
+        traffic: TrafficAccountSummary? = nil
     ) {
         self.user = user
         self.subscription = subscription
         self.memberships = memberships
         self.deviceLimit = deviceLimit
+        self.traffic = traffic
     }
 
     public var primaryMembership: SubscriptionPlan? {
@@ -494,6 +552,7 @@ public struct AccountSummary: Codable, Sendable, Equatable {
 
 public struct ClientDevice: Codable, Sendable, Equatable, Identifiable {
     public let id: String
+    public let membershipId: String?
     public let hwid: String
     public let deviceName: String
     public let osVersion: String
@@ -505,6 +564,7 @@ public struct ClientDevice: Codable, Sendable, Equatable, Identifiable {
 
     public init(
         id: String,
+        membershipId: String? = nil,
         hwid: String,
         deviceName: String,
         osVersion: String,
@@ -515,6 +575,7 @@ public struct ClientDevice: Codable, Sendable, Equatable, Identifiable {
         isCurrent: Bool
     ) {
         self.id = id
+        self.membershipId = membershipId
         self.hwid = hwid
         self.deviceName = deviceName
         self.osVersion = osVersion
@@ -631,12 +692,13 @@ public struct StoredProfile: Codable, Sendable, Equatable, Identifiable {
 }
 
 public enum ByteCountDisplayFormatter {
+    /// Uses SI decimal units (1 GB = 1,000,000,000 bytes) to match Aurelix Web & Control quotas.
     public static func formatBytes(_ bytes: Int64) -> String {
         let value = Double(max(0, bytes))
-        let kb = 1024.0
-        let mb = kb * 1024.0
-        let gb = mb * 1024.0
-        let tb = gb * 1024.0
+        let kb = 1000.0
+        let mb = kb * 1000.0
+        let gb = mb * 1000.0
+        let tb = gb * 1000.0
 
         if value < kb {
             return String(format: "%.0f B", value)
@@ -645,7 +707,11 @@ public enum ByteCountDisplayFormatter {
         } else if value < gb {
             return String(format: "%.2f MB", value / mb)
         } else if value < tb {
-            return String(format: "%.2f GB", value / gb)
+            let gbVal = value / gb
+            if abs(gbVal.rounded() - gbVal) < 0.005 {
+                return String(format: "%.0f GB", gbVal.rounded())
+            }
+            return String(format: "%.2f GB", gbVal)
         } else {
             return String(format: "%.2f TB", value / tb)
         }

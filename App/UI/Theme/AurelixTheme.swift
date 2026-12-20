@@ -6,7 +6,8 @@ import SwiftUI
 enum AurelixTheme {
     // MARK: - Adaptive Palette (Dark-first Vantage + legible Light Mode)
 
-    static let canvas = Color.adaptive(darkHex: 0x050506, lightHex: 0xF5F6F8)
+    static let canvasNSColor = NSColor.adaptive(darkHex: 0x050506, lightHex: 0xF5F6F8)
+    static let canvas = Color(nsColor: canvasNSColor)
     static let paper = Color.adaptive(darkHex: 0x000000, lightHex: 0xFFFFFF)
     static let surface = Color.adaptive(darkHex: 0x0A0A0A, lightHex: 0xFFFFFF)
     static let surfaceElevated = Color.adaptive(darkHex: 0x141518, lightHex: 0xF0F2F5)
@@ -25,6 +26,8 @@ enum AurelixTheme {
     static let accentHover = Color(hex: 0xD1F59A)
     static let accentGlow = Color(hex: 0xD0F39B)
     static let accentInk = Color(hex: 0x1C3012)
+    /// High-contrast accent text/icon color that stays crisp on both dark obsidian and light white surfaces.
+    static let accentText = Color.adaptive(darkHex: 0xC2EF74, lightHex: 0x2F590A)
 
     // Semantic Status Colors
     static let success = Color.adaptive(darkHex: 0x2BD99C, lightHex: 0x0F9D6E)
@@ -39,13 +42,27 @@ enum AurelixTheme {
     static let info = Color.adaptive(darkHex: 0x64B5FF, lightHex: 0x1A73E8)
     static let infoBg = Color.adaptive(darkHex: 0x001B33, lightHex: 0xE8F2FE)
 
-    // Radii
+    // Radii & Shared Metrics
     static let panelRadius: CGFloat = 12
     static let cardRadius: CGFloat = 10
     static let inputRadius: CGFloat = 8
+    static let topBarHeight: CGFloat = 54
 }
 
 // MARK: - Color Hex Helpers
+
+extension NSColor {
+    static func adaptive(darkHex: UInt32, lightHex: UInt32) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let hex = isDark ? darkHex : lightHex
+            let r = CGFloat((hex >> 16) & 0xFF) / 255.0
+            let g = CGFloat((hex >> 8) & 0xFF) / 255.0
+            let b = CGFloat(hex & 0xFF) / 255.0
+            return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
+        }
+    }
+}
 
 extension Color {
     init(hex: UInt32, alpha: Double = 1.0) {
@@ -56,14 +73,7 @@ extension Color {
     }
 
     static func adaptive(darkHex: UInt32, lightHex: UInt32) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let hex = isDark ? darkHex : lightHex
-            let r = CGFloat((hex >> 16) & 0xFF) / 255.0
-            let g = CGFloat((hex >> 8) & 0xFF) / 255.0
-            let b = CGFloat(hex & 0xFF) / 255.0
-            return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
-        })
+        Color(nsColor: NSColor.adaptive(darkHex: darkHex, lightHex: lightHex))
     }
 }
 
@@ -262,6 +272,7 @@ struct VantageBannerNotice: View {
     let foreground: Color
     let background: Color
     let message: String
+    var onDismiss: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 10) {
@@ -272,6 +283,16 @@ struct VantageBannerNotice: View {
                 .font(.system(size: 12.5))
                 .foregroundStyle(AurelixTheme.ink)
             Spacer()
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(AurelixTheme.inkMuted)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -283,9 +304,78 @@ struct VantageBannerNotice: View {
     }
 }
 
+enum VantageSegmentedStyle {
+    case accent
+    case neutral
+}
+
+/// Custom segmented control with crisp fit, optional equal-width segments, and zero clipping in Dark/Light modes.
+struct VantageSegmentedControl<Option: Hashable & Identifiable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    var style: VantageSegmentedStyle = .accent
+    var segmentWidth: CGFloat? = nil
+    let label: (Option) -> String
+
+    var body: some View {
+        let isNeutral = style == .neutral
+        let outerRadius: CGFloat = isNeutral ? 8 : 999
+        let innerRadius: CGFloat = isNeutral ? 6 : 999
+
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                let isSelected = selection == option
+                Button {
+                    selection = option
+                } label: {
+                    Text(label(option))
+                        .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(selectedForeground(isSelected: isSelected))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: segmentWidth == nil, vertical: false)
+                        .padding(.horizontal, segmentWidth == nil ? 11 : 6)
+                        .frame(width: segmentWidth, height: 26)
+                        .background(
+                            selectedBackground(isSelected: isSelected),
+                            in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
+                                .strokeBorder(
+                                    (isNeutral && isSelected) ? AurelixTheme.ruleStrong : Color.clear,
+                                    lineWidth: 0.75
+                                )
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(
+            AurelixTheme.surfaceControl,
+            in: RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
+                .strokeBorder(AurelixTheme.rule, lineWidth: 1)
+        )
+    }
+
+    private func selectedForeground(isSelected: Bool) -> Color {
+        guard isSelected else { return AurelixTheme.inkSecondary }
+        return style == .accent ? AurelixTheme.accentInk : AurelixTheme.ink
+    }
+
+    private func selectedBackground(isSelected: Bool) -> Color {
+        guard isSelected else { return Color.clear }
+        return style == .accent ? AurelixTheme.accent : AurelixTheme.surface
+    }
+}
+
 enum VantageAppearancePreference: String, CaseIterable, Identifiable {
-    case dark = "dark"
     case system = "system"
+    case dark = "dark"
     case light = "light"
 
     var id: String { rawValue }
@@ -298,11 +388,44 @@ enum VantageAppearancePreference: String, CaseIterable, Identifiable {
         }
     }
 
-    var colorScheme: ColorScheme? {
+    var nsAppearance: NSAppearance? {
         switch self {
-        case .dark: return .dark
+        case .dark: return NSAppearance(named: .darkAqua)
         case .system: return nil
-        case .light: return .light
+        case .light: return NSAppearance(named: .aqua)
         }
+    }
+}
+
+/// Synchronizes NSApp + NSWindow appearance and configures a seamless transparent titlebar
+/// whose background always matches `AurelixTheme.canvas` in Dark, Light, and Follow System modes.
+struct WindowAppearanceBridge: NSViewRepresentable {
+    let preference: VantageAppearancePreference
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            apply(to: view.window)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            apply(to: nsView.window)
+        }
+    }
+
+    private func apply(to window: NSWindow?) {
+        let targetAppearance = preference.nsAppearance
+        NSApp.appearance = targetAppearance
+        for win in NSApp.windows {
+            win.appearance = targetAppearance
+        }
+        guard let window else { return }
+        window.appearance = targetAppearance
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = AurelixTheme.canvasNSColor
     }
 }

@@ -165,11 +165,56 @@ public actor LocalDevAurelixAPI: AurelixAPIProtocol {
         )
     }
 
+    public func fetchTrafficAccount(accessToken: String) async throws -> TrafficAccountSummary? {
+        guard !accessToken.isEmpty else {
+            throw AurelixServiceError.unauthorized(nil)
+        }
+        return TrafficAccountSummary(
+            balanceBytes: 70_000_000_000,
+            entries: [
+                TrafficPackEntry(
+                    operationId: "dev_pack_001",
+                    deltaBytes: 100_000_000_000,
+                    remainingBytes: 70_000_000_000,
+                    createdAt: Date().addingTimeInterval(-7 * 24 * 3600)
+                ),
+            ]
+        )
+    }
+
     public func fetchDevices(accessToken: String) async throws -> [ClientDevice] {
         guard !accessToken.isEmpty else {
             throw AurelixServiceError.unauthorized(nil)
         }
         return devices
+    }
+
+    public func bindDevice(
+        membershipId: String,
+        device: DeviceMetadata,
+        accessToken: String
+    ) async throws -> ClientDevice {
+        guard !accessToken.isEmpty else {
+            throw AurelixServiceError.unauthorized(nil)
+        }
+        if let existing = devices.first(where: { $0.hwid == device.hwid && ($0.membershipId == nil || $0.membershipId == membershipId) }) {
+            return existing
+        }
+        let now = Date()
+        let bound = ClientDevice(
+            id: UUID().uuidString,
+            membershipId: membershipId,
+            hwid: device.hwid,
+            deviceName: device.deviceName,
+            osVersion: device.osVersion,
+            arch: device.arch,
+            appVersion: device.appVersion,
+            lastSeenAt: now,
+            createdAt: now,
+            isCurrent: true
+        )
+        devices.append(bound)
+        return bound
     }
 
     public func revokeDevice(deviceId: String, accessToken: String) async throws {

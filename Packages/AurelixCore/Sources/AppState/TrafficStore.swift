@@ -44,6 +44,14 @@ public final class TrafficStore: ObservableObject {
         ByteRateFormatter.formatRate(downloadBytesPerSec)
     }
 
+    public var menuBarUpload: String {
+        ByteRateFormatter.formatCompactIntegerRate(uploadBytesPerSec)
+    }
+
+    public var menuBarDownload: String {
+        ByteRateFormatter.formatCompactIntegerRate(downloadBytesPerSec)
+    }
+
     public var menuBarSummary: String {
         "↓ \(formattedDownload) ↑ \(formattedUpload)"
     }
