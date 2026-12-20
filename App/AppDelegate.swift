@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private nonisolated static func cleanupSynchronouslyOnExit() {
         SystemProxyManager.restoreSynchronouslyIfNeeded(paths: .default)
+        SystemProxyManager.restoreTunDNSSynchronouslyIfNeeded(paths: .default)
         PrivilegedHelperClient.stopMihomoSynchronously(socketPath: AppPaths.default.helperSocketPath)
         MihomoProcessManager.terminateOrphanSynchronously(paths: .default)
     }

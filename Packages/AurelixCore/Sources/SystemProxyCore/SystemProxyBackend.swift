@@ -6,6 +6,8 @@ public protocol SystemProxyBackend: Sendable {
     func activeNetworkServices() throws -> [String]
     func readProxyState(for serviceName: String) throws -> NetworkServiceProxyState
     func applyProxyState(_ state: NetworkServiceProxyState) throws
+    func readDNSServers(for serviceName: String) throws -> [String]
+    func applyDNSServers(_ servers: [String], for serviceName: String) throws
 }
 
 public struct MacOSNetworkSetupBackend: SystemProxyBackend {
@@ -84,6 +86,19 @@ public struct MacOSNetworkSetupBackend: SystemProxyBackend {
             _ = try runNetworksetup(["-setproxybypassdomains", service, "Empty"])
         } else {
             _ = try runNetworksetup(["-setproxybypassdomains", service] + state.bypassDomains)
+        }
+    }
+
+    public func readDNSServers(for serviceName: String) throws -> [String] {
+        let raw = try runNetworksetup(["-getdnsservers", serviceName])
+        return NetworkSetupOutputParser.parseDNSServers(raw)
+    }
+
+    public func applyDNSServers(_ servers: [String], for serviceName: String) throws {
+        if servers.isEmpty {
+            _ = try runNetworksetup(["-setdnsservers", serviceName, "Empty"])
+        } else {
+            _ = try runNetworksetup(["-setdnsservers", serviceName] + servers)
         }
     }
 
@@ -197,6 +212,18 @@ public enum NetworkSetupOutputParser {
             .filter { !$0.isEmpty }
 
         if lines.count == 1 && lines[0].lowercased().contains("aren't any bypass domains") {
+            return []
+        }
+        return lines
+    }
+
+    public static func parseDNSServers(_ output: String) -> [String] {
+        let lines = output
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        if lines.count == 1 && lines[0].lowercased().contains("aren't any dns servers") {
             return []
         }
         return lines

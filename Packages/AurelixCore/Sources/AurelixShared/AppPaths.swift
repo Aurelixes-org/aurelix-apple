@@ -7,6 +7,7 @@ public struct AppPaths: Sendable {
     public let runtimeConfigFile: URL
     public let pidFile: URL
     public let proxySnapshotFile: URL
+    public let tunDNSSnapshotFile: URL
     public let userSocketPath: String
     public let privilegedSocketPath: String
     public let helperSocketPath: String
@@ -32,6 +33,7 @@ public struct AppPaths: Sendable {
         self.runtimeConfigFile = baseDir.appendingPathComponent("config.runtime.yaml", isDirectory: false)
         self.pidFile = baseDir.appendingPathComponent("mihomo.pid", isDirectory: false)
         self.proxySnapshotFile = baseDir.appendingPathComponent("proxy_snapshot.json", isDirectory: false)
+        self.tunDNSSnapshotFile = baseDir.appendingPathComponent("tun_dns_snapshot.json", isDirectory: false)
         // Keep UDS paths short (< 104 bytes macOS sockaddr_un.sun_path limit).
         self.userSocketPath = userSocketPath ?? "/tmp/aurelix-mihomo-\(getuid()).sock"
         self.privilegedSocketPath = privilegedSocketPath ?? "/var/run/aurelix-mihomo.sock"

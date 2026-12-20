@@ -22,6 +22,50 @@ final class SystemProxyCoreTests: XCTestCase {
             NetworkSetupOutputParser.parseBypassDomains(populatedBypass),
             ["localhost", "127.0.0.1", "aurelixes.link"]
         )
+
+        let emptyDNS = "There aren't any DNS Servers set on Wi-Fi.\n"
+        XCTAssertEqual(NetworkSetupOutputParser.parseDNSServers(emptyDNS), [])
+
+        let populatedDNS = "198.18.0.2\n"
+        XCTAssertEqual(NetworkSetupOutputParser.parseDNSServers(populatedDNS), ["198.18.0.2"])
+    }
+
+    func testTunDNSEnableDisableAndCrashRecovery() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("aurelix-tun-dns-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let paths = AppPaths(applicationSupportDirectory: tempDir)
+        let original = NetworkServiceProxyState(
+            serviceName: "Wi-Fi",
+            http: ProxyEndpointConfig(enabled: false),
+            https: ProxyEndpointConfig(enabled: false),
+            socks: ProxyEndpointConfig(enabled: false),
+            bypassDomains: []
+        )
+        let backend = MockSystemProxyBackend(initialStates: ["Wi-Fi": original], initialDNS: ["Wi-Fi": []])
+        let manager = SystemProxyManager(paths: paths, backend: backend)
+
+        try await manager.enableTunDNS()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: paths.tunDNSSnapshotFile.path))
+        XCTAssertEqual(try backend.readDNSServers(for: "Wi-Fi"), ["198.18.0.2"])
+
+        try await manager.disableTunDNS()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.tunDNSSnapshotFile.path))
+        XCTAssertEqual(try backend.readDNSServers(for: "Wi-Fi"), [])
+
+        // Simulate crash with stale TUN DNS snapshot
+        try await manager.enableTunDNS()
+        let restarted = SystemProxyManager(paths: paths, backend: backend)
+        let recovered = await restarted.recoverStaleSnapshotIfNeeded()
+        XCTAssertTrue(recovered)
+        XCTAssertEqual(try backend.readDNSServers(for: "Wi-Fi"), [])
+
+        // Simulate user manually switching DNS to 8.8.8.8 while Aurelix was dead (must not clobber)
+        try await manager.enableTunDNS()
+        try backend.applyDNSServers(["8.8.8.8"], for: "Wi-Fi")
+        let recoveredAfterManualEdit = await restarted.recoverStaleSnapshotIfNeeded()
+        XCTAssertFalse(recoveredAfterManualEdit)
+        XCTAssertEqual(try backend.readDNSServers(for: "Wi-Fi"), ["8.8.8.8"])
     }
 
     func testEnablePersistsSnapshotAndDisableRestoresOriginal() async throws {
@@ -117,9 +161,14 @@ final class SystemProxyCoreTests: XCTestCase {
 private final class MockSystemProxyBackend: SystemProxyBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var states: [String: NetworkServiceProxyState]
+    private var dnsByService: [String: [String]]
 
-    init(initialStates: [String: NetworkServiceProxyState]) {
+    init(
+        initialStates: [String: NetworkServiceProxyState],
+        initialDNS: [String: [String]] = [:]
+    ) {
         self.states = initialStates
+        self.dnsByService = initialDNS
     }
 
     func activeNetworkServices() throws -> [String] {
@@ -140,6 +189,18 @@ private final class MockSystemProxyBackend: SystemProxyBackend, @unchecked Senda
     func applyProxyState(_ state: NetworkServiceProxyState) throws {
         lock.lock()
         states[state.serviceName] = state
+        lock.unlock()
+    }
+
+    func readDNSServers(for serviceName: String) throws -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return dnsByService[serviceName] ?? []
+    }
+
+    func applyDNSServers(_ servers: [String], for serviceName: String) throws {
+        lock.lock()
+        dnsByService[serviceName] = servers
         lock.unlock()
     }
 }

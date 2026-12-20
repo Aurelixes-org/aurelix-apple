@@ -183,6 +183,7 @@ public final class AppStore: ObservableObject {
         connectionStore.clear()
         logStore.stopStreaming()
         if tunModeEnabled {
+            try? await systemProxyManager.disableTunDNS()
             _ = try? await helperClient.stopMihomo()
             tunModeEnabled = false
         }
@@ -458,6 +459,13 @@ public final class AppStore: ObservableObject {
                 )
 
                 let version = try await waitForKernelReady(client: privilegedMihomoClient, timeout: 6.0)
+                // Point active macOS network services to 198.18.0.2 so LAN/IPv6 router DNS
+                // never bypasses Mihomo's TUN dns-hijack (e.g. terminal curl resolving poisoned IPs).
+                do {
+                    try await systemProxyManager.enableTunDNS()
+                } catch {
+                    logStore.append(level: "warning", message: "TUN DNS takeover failed: \(error.localizedDescription)")
+                }
                 tunModeEnabled = true
                 if persistPreference {
                     preferredTunModeEnabled = true
@@ -486,6 +494,7 @@ public final class AppStore: ObservableObject {
             connectionStore.stopStreaming()
             logStore.stopStreaming()
             proxyStore.clear()
+            try? await systemProxyManager.disableTunDNS()
             _ = try? await helperClient.stopMihomo()
             tunModeEnabled = false
             syncConnectionGuardLifecycle()

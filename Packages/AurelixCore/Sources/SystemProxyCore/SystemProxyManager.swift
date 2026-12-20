@@ -97,16 +97,113 @@ public actor SystemProxyManager {
     }
 
     /// Startup recovery after crash / SIGKILL / power loss.
-    /// Restores any snapshotted service whose active proxy still points to Aurelix's loopback port.
+    /// Restores any snapshotted service whose active proxy or TUN DNS still points to Aurelix.
     @discardableResult
     public func recoverStaleSnapshotIfNeeded() -> Bool {
-        let recovered = Self.restoreSynchronouslyIfNeeded(
+        let recoveredProxy = Self.restoreSynchronouslyIfNeeded(
+            paths: paths,
+            backend: backend,
+            onlyIfMatchingApplied: true
+        )
+        let recoveredDNS = Self.restoreTunDNSSynchronouslyIfNeeded(
             paths: paths,
             backend: backend,
             onlyIfMatchingApplied: true
         )
         enabled = false
-        return recovered
+        return recoveredProxy || recoveredDNS
+    }
+
+    // MARK: - TUN DNS Takeover & Safe Restoration
+
+    /// Atomically persists the original DNS configuration BEFORE pointing active services
+    /// to `198.18.0.2` so all macOS DNS queries enter `utun` and get hijacked by Mihomo Fake-IP.
+    public func enableTunDNS(dnsServers: [String] = SystemProxyDefaults.tunDNSServers) throws {
+        try paths.ensureDirectoriesExist()
+
+        let activeServices = try backend.activeNetworkServices()
+        let existingSnapshot = Self.loadDNSSnapshot(from: paths.tunDNSSnapshotFile)
+        var preservedByService: [String: NetworkServiceDNSState] = [:]
+
+        if let existingSnapshot {
+            for state in existingSnapshot.services {
+                preservedByService[state.serviceName] = state
+            }
+        }
+
+        for service in activeServices where preservedByService[service] == nil {
+            let currentDNS = try backend.readDNSServers(for: service)
+            // Never snapshot our own TUN DNS address as the "original" DNS.
+            let originalDNS = (currentDNS == dnsServers) ? [] : currentDNS
+            preservedByService[service] = NetworkServiceDNSState(
+                serviceName: service,
+                dnsServers: originalDNS
+            )
+        }
+
+        let snapshot = TunDNSSnapshot(
+            createdAt: existingSnapshot?.createdAt ?? Date(),
+            appliedDNSServers: dnsServers,
+            services: preservedByService.values.sorted { $0.serviceName < $1.serviceName }
+        )
+        try Self.saveDNSSnapshotAtomically(snapshot, to: paths.tunDNSSnapshotFile)
+
+        do {
+            for service in activeServices {
+                try backend.applyDNSServers(dnsServers, for: service)
+            }
+        } catch {
+            Self.restoreTunDNSSynchronouslyIfNeeded(paths: paths, backend: backend, onlyIfMatchingApplied: false)
+            throw error
+        }
+    }
+
+    public func disableTunDNS() throws {
+        guard let snapshot = Self.loadDNSSnapshot(from: paths.tunDNSSnapshotFile) else {
+            return
+        }
+
+        var firstError: Error?
+        for original in snapshot.services {
+            do {
+                try backend.applyDNSServers(original.dnsServers, for: original.serviceName)
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+
+        try? FileManager.default.removeItem(at: paths.tunDNSSnapshotFile)
+        if let firstError {
+            throw firstError
+        }
+    }
+
+    /// Synchronous DNS restoration safe for `applicationWillTerminate` and `SIGTERM`/`SIGINT` handlers.
+    @discardableResult
+    public nonisolated static func restoreTunDNSSynchronouslyIfNeeded(
+        paths: AppPaths = .default,
+        backend: any SystemProxyBackend = MacOSNetworkSetupBackend(),
+        onlyIfMatchingApplied: Bool = false
+    ) -> Bool {
+        guard let snapshot = loadDNSSnapshot(from: paths.tunDNSSnapshotFile) else {
+            return false
+        }
+
+        var restoredAny = false
+        for original in snapshot.services {
+            if onlyIfMatchingApplied {
+                if let current = try? backend.readDNSServers(for: original.serviceName),
+                   current != snapshot.appliedDNSServers {
+                    continue
+                }
+            }
+            if (try? backend.applyDNSServers(original.dnsServers, for: original.serviceName)) != nil {
+                restoredAny = true
+            }
+        }
+
+        try? FileManager.default.removeItem(at: paths.tunDNSSnapshotFile)
+        return restoredAny
     }
 
     /// Synchronous restoration safe for `applicationWillTerminate` and `SIGTERM`/`SIGINT` handlers.
@@ -155,5 +252,23 @@ public actor SystemProxyManager {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try? decoder.decode(SystemProxySnapshot.self, from: data)
+    }
+
+    private nonisolated static func saveDNSSnapshotAtomically(_ snapshot: TunDNSSnapshot, to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(snapshot)
+        try data.write(to: url, options: .atomic)
+    }
+
+    private nonisolated static func loadDNSSnapshot(from url: URL) -> TunDNSSnapshot? {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url) else {
+            return nil
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(TunDNSSnapshot.self, from: data)
     }
 }

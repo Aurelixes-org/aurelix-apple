@@ -60,7 +60,38 @@ public struct SystemProxySnapshot: Codable, Sendable, Equatable {
     }
 }
 
+public struct NetworkServiceDNSState: Codable, Sendable, Equatable {
+    public let serviceName: String
+    /// Empty array represents macOS DHCP / automatic DNS (`networksetup -setdnsservers <service> Empty`).
+    public let dnsServers: [String]
+
+    public init(serviceName: String, dnsServers: [String]) {
+        self.serviceName = serviceName
+        self.dnsServers = dnsServers
+    }
+}
+
+public struct TunDNSSnapshot: Codable, Sendable, Equatable {
+    public let createdAt: Date
+    public let appliedDNSServers: [String]
+    public let services: [NetworkServiceDNSState]
+
+    public init(
+        createdAt: Date = Date(),
+        appliedDNSServers: [String],
+        services: [NetworkServiceDNSState]
+    ) {
+        self.createdAt = createdAt
+        self.appliedDNSServers = appliedDNSServers
+        self.services = services
+    }
+}
+
 public enum SystemProxyDefaults {
+    /// Non-LAN Fake-IP gateway DNS address routed into `utun` so macOS `mDNSResponder`
+    /// never bypasses Mihomo's `dns-hijack: any:53` via local router LAN/IPv6 DNS.
+    public static let tunDNSServers: [String] = ["198.18.0.2"]
+
     public static let bypassDomains: [String] = [
         "localhost",
         "127.0.0.1",
