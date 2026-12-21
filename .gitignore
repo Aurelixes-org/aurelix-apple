@@ -18,3 +18,4 @@ build/
 App/Resources/Binaries/mihomo
 App/Resources/Binaries/*.gz
 App/Resources/Binaries/*.tmp
+.env
