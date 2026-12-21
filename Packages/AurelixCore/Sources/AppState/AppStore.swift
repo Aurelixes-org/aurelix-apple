@@ -67,8 +67,15 @@ public final class AppStore: ObservableObject {
     }
 
     public private(set) var preferredTunModeEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: Self.preferredTunModeKey) }
-        set { UserDefaults.standard.set(newValue, forKey: Self.preferredTunModeKey) }
+        get {
+            if UserDefaults.standard.object(forKey: Self.preferredTunModeKey) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: Self.preferredTunModeKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.preferredTunModeKey)
+        }
     }
 
     public var tunHelperInstalled: Bool {
@@ -98,8 +105,15 @@ public final class AppStore: ObservableObject {
     /// Minimum interval between foreground-activation refreshes (15 seconds).
     private static let foregroundSyncMinIntervalSeconds: TimeInterval = 15
 
+    private var isRunningPrivilegedKernel: Bool {
+        if case .running(let mode, _) = lifecycleState {
+            return mode == .privileged
+        }
+        return false
+    }
+
     private var activeMihomoClient: MihomoClient {
-        tunModeEnabled ? privilegedMihomoClient : userMihomoClient
+        (isRunningPrivilegedKernel || tunModeEnabled) ? privilegedMihomoClient : userMihomoClient
     }
 
     public init(paths: AppPaths = .default) {
@@ -150,21 +164,34 @@ public final class AppStore: ObservableObject {
 
     public func startKernel() async {
         guard !lifecycleState.isRunning else { return }
+        refreshHelperStatus()
+        if tunHelperInstalled {
+            await startPrivilegedKernel(tunEnabled: tunModeEnabled)
+            return
+        }
+        await startUserKernel()
+    }
+
+    private func startUserKernel() async {
         lastErrorNotice = nil
         lifecycleState = .starting
 
         do {
             try paths.ensureDirectoriesExist()
-            try prepareRuntimeConfig()
+            try prepareRuntimeConfig(
+                tunEnabled: false,
+                includeTunConfig: false,
+                socketPath: paths.userSocketPath
+            )
 
             let version = try await processManager.start(runtimeConfigPath: paths.runtimeConfigFile)
             lifecycleState = .running(mode: .user, version: version.version)
             logStore.append(level: "info", message: "Mihomo \(version.version) started on UDS \(paths.userSocketPath)")
 
-            trafficStore.startStreaming(using: activeMihomoClient)
-            logStore.startStreaming(using: activeMihomoClient, level: logLevel)
-            await proxyStore.applySavedSelections(using: activeMihomoClient)
-            try? await proxyStore.refresh(using: activeMihomoClient)
+            trafficStore.startStreaming(using: userMihomoClient)
+            logStore.startStreaming(using: userMihomoClient, level: logLevel)
+            await proxyStore.applySavedSelections(using: userMihomoClient)
+            try? await proxyStore.refresh(using: userMihomoClient)
         } catch {
             lifecycleState = .failed(error.localizedDescription)
             lastErrorNotice = AppNoticeMapper.map(error)
@@ -172,8 +199,92 @@ public final class AppStore: ObservableObject {
         }
     }
 
+    @discardableResult
+    private func startPrivilegedKernel(tunEnabled enableTun: Bool) async -> Bool {
+        lastErrorNotice = nil
+        refreshHelperStatus()
+        guard helperInstallState == .enabled else {
+            lastErrorNotice = .tunHelperRequired
+            return false
+        }
+        guard let binaryURL = AppPaths.resolveMihomoBinaryURL() else {
+            lastErrorNotice = .kernelUnavailable
+            return false
+        }
+
+        lifecycleState = .starting
+        trafficStore.stopStreaming()
+        connectionStore.stopStreaming()
+        logStore.stopStreaming()
+        await processManager.stop()
+
+        do {
+            try paths.ensureDirectoriesExist()
+            do {
+                let seedReport = try GeoDataSeeder.seedIfNeeded(
+                    into: paths.applicationSupportDirectory,
+                    derivedFromMihomoBinaryPath: binaryURL.path
+                )
+                if !seedReport.seededFiles.isEmpty {
+                    logStore.append(
+                        level: "info",
+                        message: "Seeded bundled geodata for privileged kernel: \(seedReport.seededFiles.joined(separator: ", "))."
+                    )
+                }
+            } catch {
+                logStore.append(
+                    level: "warning",
+                    message: "Failed to seed bundled geodata before privileged start: \(error.localizedDescription)"
+                )
+            }
+
+            try prepareRuntimeConfig(
+                tunEnabled: enableTun,
+                includeTunConfig: true,
+                socketPath: paths.privilegedSocketPath
+            )
+
+            _ = try await helperClient.startMihomo(
+                binaryPath: binaryURL.path,
+                configPath: paths.runtimeConfigFile.path,
+                workingDirectory: paths.applicationSupportDirectory.path,
+                mihomoSocketPath: paths.privilegedSocketPath
+            )
+
+            let version = try await waitForKernelReady(client: privilegedMihomoClient, timeout: 6.0)
+            if enableTun {
+                // Point active macOS network services to 198.18.0.2 so LAN/IPv6 router DNS
+                // never bypasses Mihomo's TUN dns-hijack (e.g. terminal curl resolving poisoned IPs).
+                do {
+                    try await systemProxyManager.enableTunDNS()
+                } catch {
+                    logStore.append(level: "warning", message: "TUN DNS takeover failed: \(error.localizedDescription)")
+                }
+            }
+            tunModeEnabled = enableTun
+            lifecycleState = .running(mode: .privileged, version: version.version)
+            logStore.append(
+                level: "info",
+                message: "Mihomo \(version.version) started via Privileged Helper (TUN: \(enableTun ? "on" : "off"))."
+            )
+
+            trafficStore.startStreaming(using: privilegedMihomoClient)
+            logStore.startStreaming(using: privilegedMihomoClient, level: logLevel)
+            await proxyStore.applySavedSelections(using: privilegedMihomoClient)
+            try? await proxyStore.refresh(using: privilegedMihomoClient)
+            return true
+        } catch {
+            tunModeEnabled = false
+            lifecycleState = .failed(error.localizedDescription)
+            lastErrorNotice = AppNoticeMapper.map(error)
+            logStore.append(level: "error", message: error.localizedDescription)
+            return false
+        }
+    }
+
     public func stopKernel() async {
         stopConnectionGuard()
+        let wasPrivileged = isRunningPrivilegedKernel || tunModeEnabled
         lifecycleState = .stopping
         if systemProxyEnabled {
             await setSystemProxyEnabled(false)
@@ -184,8 +295,10 @@ public final class AppStore: ObservableObject {
         logStore.stopStreaming()
         if tunModeEnabled {
             try? await systemProxyManager.disableTunDNS()
-            _ = try? await helperClient.stopMihomo()
             tunModeEnabled = false
+        }
+        if wasPrivileged || tunHelperInstalled {
+            _ = try? await helperClient.stopMihomo()
         }
         await processManager.stop()
         lifecycleState = .stopped
@@ -274,24 +387,29 @@ public final class AppStore: ObservableObject {
         }
 
         do {
-            try prepareRuntimeConfig()
+            let execMode: KernelExecutionMode = isRunningPrivilegedKernel ? .privileged : .user
+            try prepareRuntimeConfig(
+                tunEnabled: tunModeEnabled,
+                includeTunConfig: execMode == .privileged,
+                socketPath: execMode == .privileged ? paths.privilegedSocketPath : paths.userSocketPath
+            )
             if lifecycleState.isRunning {
-                let execMode: KernelExecutionMode = tunModeEnabled ? .privileged : .user
+                let client = execMode == .privileged ? privilegedMihomoClient : userMihomoClient
                 lifecycleState = .reloading
                 do {
-                    try await activeMihomoClient.reloadConfig(path: paths.runtimeConfigFile.path, force: true)
+                    try await client.reloadConfig(path: paths.runtimeConfigFile.path, force: true)
                     // Mihomo unlinks and re-binds external-controller-unix during PUT /configs?force=true,
                     // so poll briefly until the control socket is accepting connections again.
-                    let version = try await waitForKernelReady(client: activeMihomoClient, timeout: 4.0)
+                    let version = try await waitForKernelReady(client: client, timeout: 4.0)
                     lifecycleState = .running(mode: execMode, version: version.version)
-                    trafficStore.startStreaming(using: activeMihomoClient)
-                    logStore.startStreaming(using: activeMihomoClient, level: logLevel)
-                    await proxyStore.applySavedSelections(using: activeMihomoClient)
-                    try await proxyStore.refresh(using: activeMihomoClient)
+                    trafficStore.startStreaming(using: client)
+                    logStore.startStreaming(using: client, level: logLevel)
+                    await proxyStore.applySavedSelections(using: client)
+                    try await proxyStore.refresh(using: client)
                     logStore.append(level: "info", message: "Hot-reloaded profile '\(profile.name)'.")
                 } catch {
                     // Never leave lifecycleState stuck in .reloading.
-                    if let version = try? await waitForKernelReady(client: activeMihomoClient, timeout: 1.5) {
+                    if let version = try? await waitForKernelReady(client: client, timeout: 1.5) {
                         lifecycleState = .running(mode: execMode, version: version.version)
                     } else {
                         lifecycleState = .stopped
@@ -436,65 +554,90 @@ public final class AppStore: ObservableObject {
                 lastErrorNotice = .tunHelperRequired
                 return
             }
-            guard let binaryURL = AppPaths.resolveMihomoBinaryURL() else {
-                lastErrorNotice = .kernelUnavailable
-                return
+
+            // Fast hot-toggle path: privileged Mihomo is already running -> PATCH tun.enable=true
+            // without restarting the kernel or interrupting 127.0.0.1:mixedPort.
+            if isRunningPrivilegedKernel {
+                if tunModeEnabled {
+                    if persistPreference {
+                        preferredTunModeEnabled = true
+                    }
+                    return
+                }
+                do {
+                    try prepareRuntimeConfig(
+                        tunEnabled: true,
+                        includeTunConfig: true,
+                        socketPath: paths.privilegedSocketPath
+                    )
+                    try await hotToggleTunOnPrivilegedKernel(enable: true)
+                    do {
+                        try await systemProxyManager.enableTunDNS()
+                    } catch {
+                        logStore.append(level: "warning", message: "TUN DNS takeover failed: \(error.localizedDescription)")
+                    }
+                    tunModeEnabled = true
+                    if persistPreference {
+                        preferredTunModeEnabled = true
+                    }
+                    syncConnectionGuardLifecycle()
+                    logStore.append(level: "info", message: "Hot-enabled TUN mode on privileged Mihomo kernel.")
+                    return
+                } catch {
+                    logStore.append(
+                        level: "warning",
+                        message: "Hot-enabling TUN failed (\(error.localizedDescription)); restarting privileged kernel."
+                    )
+                }
             }
 
-            lifecycleState = .starting
-            trafficStore.stopStreaming()
-            connectionStore.stopStreaming()
-            logStore.stopStreaming()
-            await processManager.stop()
-
-            do {
-                try paths.ensureDirectoriesExist()
-                try prepareRuntimeConfig(tunEnabled: true, socketPath: paths.privilegedSocketPath)
-
-                _ = try await helperClient.startMihomo(
-                    binaryPath: binaryURL.path,
-                    configPath: paths.runtimeConfigFile.path,
-                    workingDirectory: paths.applicationSupportDirectory.path,
-                    mihomoSocketPath: paths.privilegedSocketPath
-                )
-
-                let version = try await waitForKernelReady(client: privilegedMihomoClient, timeout: 6.0)
-                // Point active macOS network services to 198.18.0.2 so LAN/IPv6 router DNS
-                // never bypasses Mihomo's TUN dns-hijack (e.g. terminal curl resolving poisoned IPs).
-                do {
-                    try await systemProxyManager.enableTunDNS()
-                } catch {
-                    logStore.append(level: "warning", message: "TUN DNS takeover failed: \(error.localizedDescription)")
-                }
-                tunModeEnabled = true
+            let started = await startPrivilegedKernel(tunEnabled: true)
+            if started {
                 if persistPreference {
                     preferredTunModeEnabled = true
                 }
                 syncConnectionGuardLifecycle()
-                lifecycleState = .running(mode: .privileged, version: version.version)
-                logStore.append(level: "info", message: "Mihomo \(version.version) started in Privileged TUN mode.")
-
-                trafficStore.startStreaming(using: privilegedMihomoClient)
-                logStore.startStreaming(using: privilegedMihomoClient, level: logLevel)
-                await proxyStore.applySavedSelections(using: privilegedMihomoClient)
-                try? await proxyStore.refresh(using: privilegedMihomoClient)
-            } catch {
-                tunModeEnabled = false
-                lifecycleState = .failed(error.localizedDescription)
-                lastErrorNotice = AppNoticeMapper.map(error)
-                logStore.append(level: "error", message: error.localizedDescription)
             }
         } else {
             if persistPreference {
                 preferredTunModeEnabled = false
             }
             guard tunModeEnabled else { return }
+
+            // Always restore system DNS and flush Fake-IP cache when leaving TUN mode.
+            try? await systemProxyManager.disableTunDNS()
+
+            // Fast hot-toggle path: System Proxy remains enabled -> keep the single privileged
+            // Mihomo kernel alive and listening on 127.0.0.1:mixedPort, only disabling TUN.
+            if isRunningPrivilegedKernel && systemProxyEnabled {
+                do {
+                    try prepareRuntimeConfig(
+                        tunEnabled: false,
+                        includeTunConfig: true,
+                        socketPath: paths.privilegedSocketPath
+                    )
+                    try await hotToggleTunOnPrivilegedKernel(enable: false)
+                    tunModeEnabled = false
+                    syncConnectionGuardLifecycle()
+                    logStore.append(
+                        level: "info",
+                        message: "Hot-disabled TUN mode; keeping privileged Mihomo running for System Proxy (127.0.0.1:\(mixedPort))."
+                    )
+                    return
+                } catch {
+                    logStore.append(
+                        level: "warning",
+                        message: "Hot-disabling TUN failed (\(error.localizedDescription)); falling back to kernel restart."
+                    )
+                }
+            }
+
+            // Full stop path (neither TUN nor System Proxy will remain, or hot-toggle failed).
             lifecycleState = .stopping
             trafficStore.stopStreaming()
             connectionStore.stopStreaming()
             logStore.stopStreaming()
             proxyStore.clear()
-            try? await systemProxyManager.disableTunDNS()
             _ = try? await helperClient.stopMihomo()
             tunModeEnabled = false
             syncConnectionGuardLifecycle()
@@ -504,7 +647,32 @@ public final class AppStore: ObservableObject {
 
             if systemProxyEnabled {
                 await startKernel()
+                if !lifecycleState.isRunning {
+                    // Never leave the user offline with System Proxy pointing to a dead port.
+                    logStore.append(
+                        level: "error",
+                        message: "Failed to restart Mihomo for System Proxy after disabling TUN; auto-disabling System Proxy to preserve connectivity."
+                    )
+                    await setSystemProxyEnabled(false, persistPreference: false)
+                }
             }
+        }
+    }
+
+    private func hotToggleTunOnPrivilegedKernel(enable: Bool) async throws {
+        do {
+            try await privilegedMihomoClient.patchConfigs(
+                MihomoConfigPatch(tun: .init(enable: enable))
+            )
+        } catch {
+            // Fallback to in-place config reload inside the same privileged Mihomo process.
+            try await privilegedMihomoClient.reloadConfig(path: paths.runtimeConfigFile.path, force: true)
+            let version = try await waitForKernelReady(client: privilegedMihomoClient, timeout: 4.0)
+            lifecycleState = .running(mode: .privileged, version: version.version)
+            trafficStore.startStreaming(using: privilegedMihomoClient)
+            logStore.startStreaming(using: privilegedMihomoClient, level: logLevel)
+            await proxyStore.applySavedSelections(using: privilegedMihomoClient)
+            try? await proxyStore.refresh(using: privilegedMihomoClient)
         }
     }
 
@@ -516,6 +684,9 @@ public final class AppStore: ObservableObject {
             }
             if tunModeEnabled {
                 await setTunModeEnabled(false, persistPreference: false)
+            }
+            if lifecycleState.isRunning {
+                await stopKernel()
             }
         } else {
             guard await validateAndBindForConnection() else { return }
@@ -799,17 +970,20 @@ public final class AppStore: ObservableObject {
 
     private func prepareRuntimeConfig(
         tunEnabled: Bool? = nil,
+        includeTunConfig: Bool? = nil,
         socketPath: String? = nil
     ) throws {
         let effectiveTun = tunEnabled ?? tunModeEnabled
-        let effectiveSocket = socketPath ?? (effectiveTun ? paths.privilegedSocketPath : paths.userSocketPath)
+        let effectiveIncludeTun = includeTunConfig ?? (effectiveTun || isRunningPrivilegedKernel)
+        let effectiveSocket = socketPath ?? ((effectiveIncludeTun || isRunningPrivilegedKernel) ? paths.privilegedSocketPath : paths.userSocketPath)
         let options = MihomoRuntimeOptions(
             mixedPort: mixedPort,
             allowLan: allowLan,
             mode: proxyMode,
             logLevel: logLevel,
             socketPath: effectiveSocket,
-            tunEnabled: effectiveTun
+            tunEnabled: effectiveTun,
+            includeTunConfig: effectiveIncludeTun
         )
 
         let runtimeYAML: String

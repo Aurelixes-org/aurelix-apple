@@ -162,15 +162,66 @@ final class HelperDaemonServer {
         stopMihomoInternal()
         unlink(mihomoSocketPath)
 
+        // Ensure bundled GeoSite.dat & GeoIP.dat exist in the target `-d` directory
+        // (covers custom data directories or first-run TUN startup).
+        _ = try? GeoDataSeeder.seedIfNeeded(
+            into: URL(fileURLWithPath: standardizedWorkDir, isDirectory: true),
+            derivedFromMihomoBinaryPath: standardizedBinary
+        )
+
         let process = Process()
         process.executableURL = URL(fileURLWithPath: standardizedBinary)
         process.arguments = ["-d", standardizedWorkDir, "-f", standardizedConfig]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+
+        let outputPipe = Pipe()
+        process.standardOutput = outputPipe
+        process.standardError = outputPipe
+
+        final class HelperOutputBuffer: @unchecked Sendable {
+            private let lock = NSLock()
+            private var lines: [String] = []
+
+            func append(_ line: String) {
+                lock.lock()
+                lines.append(line)
+                if lines.count > 10 {
+                    lines.removeFirst(lines.count - 10)
+                }
+                lock.unlock()
+            }
+
+            func summary() -> String {
+                lock.lock()
+                let tail = lines.suffix(5).joined(separator: " | ")
+                lock.unlock()
+                return tail
+            }
+        }
+
+        let outputBuffer = HelperOutputBuffer()
+        outputPipe.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let text = String(data: data, encoding: .utf8) else { return }
+            for line in text.components(separatedBy: .newlines) where !line.isEmpty {
+                #if DEBUG
+                fputs("[mihomo-helper] \(line)\n", stderr)
+                #endif
+                outputBuffer.append(line)
+            }
+        }
+
+        process.terminationHandler = { _ in
+            outputPipe.fileHandleForReading.readabilityHandler = nil
+        }
 
         do {
             try process.run()
         } catch {
+            outputPipe.fileHandleForReading.readabilityHandler = nil
             return HelperIPCResponse(ok: false, errorMessage: "Failed to launch Mihomo: \(error.localizedDescription)")
         }
 
@@ -181,16 +232,34 @@ final class HelperDaemonServer {
 
         // Wait up to 5s for Mihomo to bind its UDS, then grant user-app access.
         let deadline = Date().addingTimeInterval(5.0)
+        var socketReady = false
         while Date() < deadline {
             if !process.isRunning {
+                usleep(50_000)
+                let tail = outputBuffer.summary()
+                let suffix = tail.isEmpty ? "" : " Output: \(tail)"
                 stopMihomoInternal()
-                return HelperIPCResponse(ok: false, errorMessage: "Mihomo exited prematurely (code \(process.terminationStatus)).")
+                return HelperIPCResponse(
+                    ok: false,
+                    errorMessage: "Mihomo exited prematurely (code \(process.terminationStatus)).\(suffix)"
+                )
             }
             if FileManager.default.fileExists(atPath: mihomoSocketPath) {
                 chmod(mihomoSocketPath, 0o666)
+                socketReady = true
                 break
             }
             usleep(100_000)
+        }
+
+        guard socketReady else {
+            let tail = outputBuffer.summary()
+            let suffix = tail.isEmpty ? "" : " Last output: \(tail)"
+            stopMihomoInternal()
+            return HelperIPCResponse(
+                ok: false,
+                errorMessage: "Mihomo control socket did not become ready within 5s.\(suffix)"
+            )
         }
 
         return currentStatusResponse(ok: true)

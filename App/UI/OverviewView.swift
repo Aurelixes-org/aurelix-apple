@@ -19,6 +19,7 @@ struct OverviewView: View {
 
     @State private var selectedPlanTab: PlanCardTab = .plans
     @State private var isTogglingConnection = false
+    @State private var isTogglingModeChip = false
     @State private var isRefreshingAccount = false
     @State private var syncingPlanId: String?
     @State private var syncedPlanFeedbackId: String?
@@ -255,13 +256,13 @@ struct OverviewView: View {
                         get: { appStore.systemProxyEnabled },
                         set: { enabled in
                             Task {
-                                isTogglingConnection = true
-                                defer { isTogglingConnection = false }
+                                isTogglingModeChip = true
+                                defer { isTogglingModeChip = false }
                                 await appStore.setSystemProxyEnabled(enabled)
                             }
                         }
                     ),
-                    disabled: isConnectionBusy
+                    disabled: isConnectionBusy || isTogglingModeChip
                 )
 
                 heroToggleChip(
@@ -270,8 +271,8 @@ struct OverviewView: View {
                         get: { appStore.tunModeEnabled },
                         set: { enabled in
                             Task {
-                                isTogglingConnection = true
-                                defer { isTogglingConnection = false }
+                                isTogglingModeChip = true
+                                defer { isTogglingModeChip = false }
                                 if enabled && !appStore.tunHelperInstalled {
                                     await appStore.installHelper()
                                     guard appStore.tunHelperInstalled else { return }
@@ -280,7 +281,7 @@ struct OverviewView: View {
                             }
                         }
                     ),
-                    disabled: isConnectionBusy
+                    disabled: isConnectionBusy || isTogglingModeChip
                 )
 
                 Spacer()
@@ -835,7 +836,7 @@ struct OverviewView: View {
 
                                 Spacer()
 
-                                Button(device.isCurrent ? i18n.text(.unbindCurrentDevice) : i18n.text(.unbindDevice)) {
+                                Button(i18n.text(.unbindDevice)) {
                                     if device.isCurrent {
                                         pendingUnbindDevice = device
                                     } else {
@@ -939,7 +940,16 @@ struct OverviewView: View {
     }
 
     private func deviceQuotaText(summary: AccountSummary) -> String {
-        let count = accountStore.devices.count
+        let activeMembershipIDs = Set(summary.memberships.filter(\.isActive).map(\.membershipId))
+        let uniqueBoundHWIDs = Set(
+            accountStore.devices
+                .filter { device in
+                    guard let membershipId = device.membershipId else { return false }
+                    return activeMembershipIDs.contains(membershipId)
+                }
+                .map(\.hwid)
+        )
+        let count = uniqueBoundHWIDs.count
         if let limit = summary.deviceLimit {
             return "\(count) / \(limit)"
         }

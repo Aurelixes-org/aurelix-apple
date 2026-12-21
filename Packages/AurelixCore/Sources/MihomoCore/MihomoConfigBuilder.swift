@@ -8,6 +8,9 @@ public struct MihomoRuntimeOptions: Sendable, Equatable {
     public var logLevel: String
     public var socketPath: String
     public var tunEnabled: Bool
+    /// When true, emits the full `tun:` block (with `enable: true/false`) so a privileged
+    /// Mihomo instance can hot-toggle TUN via `PATCH /configs` without restarting the kernel.
+    public var includeTunConfig: Bool
     public var tunStack: String
 
     public init(
@@ -17,6 +20,7 @@ public struct MihomoRuntimeOptions: Sendable, Equatable {
         logLevel: String = "info",
         socketPath: String = AppPaths.default.userSocketPath,
         tunEnabled: Bool = false,
+        includeTunConfig: Bool = false,
         tunStack: String = "system"
     ) {
         self.mixedPort = mixedPort
@@ -25,6 +29,7 @@ public struct MihomoRuntimeOptions: Sendable, Equatable {
         self.logLevel = logLevel
         self.socketPath = socketPath
         self.tunEnabled = tunEnabled
+        self.includeTunConfig = includeTunConfig || tunEnabled
         self.tunStack = tunStack
     }
 }
@@ -85,11 +90,12 @@ public enum MihomoConfigBuilder {
 
         let rawLines = sourceYAML.components(separatedBy: .newlines)
         let sourceHasDNS = rawLines.contains { extractTopLevelKey(from: $0) == "dns" }
+        let emitTunSection = options.tunEnabled || options.includeTunConfig
 
-        if options.tunEnabled {
+        if emitTunSection {
             headerLines.append(contentsOf: [
                 "tun:",
-                "  enable: true",
+                "  enable: \(options.tunEnabled ? "true" : "false")",
                 "  stack: \(options.tunStack)",
                 "  auto-route: true",
                 "  auto-detect-interface: true",
@@ -122,7 +128,7 @@ public enum MihomoConfigBuilder {
         var skippingTunBlock = false
         for line in rawLines {
             if let key = extractTopLevelKey(from: line) {
-                if options.tunEnabled && key == "tun" {
+                if emitTunSection && key == "tun" {
                     skippingTunBlock = true
                     continue
                 }

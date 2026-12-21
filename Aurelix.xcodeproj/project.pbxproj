@@ -21,6 +21,8 @@
 		A10000130000000000000001 /* I18n.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000F0000000000000001 /* I18n.swift */; };
 		A10000140000000000000001 /* I18nCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000100000000000000001 /* I18nCatalog.swift */; };
 		A10000150000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000110000000000000001 /* Assets.xcassets */; };
+		A10000160000000000000001 /* GeoSite.dat in Resources */ = {isa = PBXBuildFile; fileRef = A20000120000000000000001 /* GeoSite.dat */; };
+		A10000170000000000000001 /* GeoIP.dat in Resources */ = {isa = PBXBuildFile; fileRef = A20000130000000000000001 /* GeoIP.dat */; };
 		A100000F0000000000000001 /* PrivilegedHelperClient in Frameworks */ = {isa = PBXBuildFile; productRef = A60000060000000000000001 /* PrivilegedHelperClient */; };
 		A10000100000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = A60000070000000000000001 /* Sparkle */; };
 		B10000010000000000000001 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000001 /* main.swift */; };
@@ -49,6 +51,8 @@
 		A200000F0000000000000001 /* I18n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = I18n.swift; sourceTree = "<group>"; };
 		A20000100000000000000001 /* I18nCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = I18nCatalog.swift; sourceTree = "<group>"; };
 		A20000110000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A20000120000000000000001 /* GeoSite.dat */ = {isa = PBXFileReference; lastKnownFileType = file; path = GeoSite.dat; sourceTree = "<group>"; };
+		A20000130000000000000001 /* GeoIP.dat */ = {isa = PBXFileReference; lastKnownFileType = file; path = GeoIP.dat; sourceTree = "<group>"; };
 		B20000010000000000000001 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		B20000020000000000000001 /* HelperDaemonServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperDaemonServer.swift; sourceTree = "<group>"; };
 		B20000030000000000000001 /* PeerCodeSignatureVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeerCodeSignatureVerifier.swift; sourceTree = "<group>"; };
@@ -144,8 +148,18 @@
 			isa = PBXGroup;
 			children = (
 				A20000110000000000000001 /* Assets.xcassets */,
+				A400000A0000000000000001 /* Geodata */,
 			);
 			path = Resources;
+			sourceTree = "<group>";
+		};
+		A400000A0000000000000001 /* Geodata */ = {
+			isa = PBXGroup;
+			children = (
+				A20000120000000000000001 /* GeoSite.dat */,
+				A20000130000000000000001 /* GeoIP.dat */,
+			);
+			path = Geodata;
 			sourceTree = "<group>";
 		};
 		A40000040000000000000001 /* Support */ = {
@@ -309,6 +323,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000150000000000000001 /* Assets.xcassets in Resources */,
+				A10000160000000000000001 /* GeoSite.dat in Resources */,
+				A10000170000000000000001 /* GeoIP.dat in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -217,6 +217,138 @@ final class MihomoCoreTests: XCTestCase {
         XCTAssertGreaterThan(udpRTT, 0)
         XCTAssertLessThan(udpRTT, 500)
     }
+
+    func testGeoDataSeederCopiesMissingAndReplacesCorruptFiles() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("aurelix-geo-test-\(UUID().uuidString)", isDirectory: true)
+        let bundleDir = tempRoot.appendingPathComponent("bundle", isDirectory: true)
+        let dataDir = tempRoot.appendingPathComponent("data", isDirectory: true)
+        try fm.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let validGeoSite = Data(repeating: 0x5A, count: Int(GeoDataSeeder.minimumValidFileSize) + 128)
+        let validGeoIP = Data(repeating: 0x3C, count: Int(GeoDataSeeder.minimumValidFileSize) + 256)
+        try validGeoSite.write(to: bundleDir.appendingPathComponent("GeoSite.dat"))
+        try validGeoIP.write(to: bundleDir.appendingPathComponent("GeoIP.dat"))
+
+        // 1. Missing files -> both seeded.
+        let report1 = try GeoDataSeeder.seedIfNeeded(into: dataDir, bundledDirectory: bundleDir)
+        XCTAssertEqual(Set(report1.seededFiles), Set(["GeoSite.dat", "GeoIP.dat"]))
+        XCTAssertTrue(report1.alreadyValidFiles.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: dataDir.appendingPathComponent("GeoSite.dat")), validGeoSite)
+        XCTAssertEqual(try Data(contentsOf: dataDir.appendingPathComponent("GeoIP.dat")), validGeoIP)
+
+        // 2. Both already valid -> skipped, existing content preserved.
+        let customValidGeoIP = Data(repeating: 0x77, count: Int(GeoDataSeeder.minimumValidFileSize) + 512)
+        try customValidGeoIP.write(to: dataDir.appendingPathComponent("GeoIP.dat"))
+        let report2 = try GeoDataSeeder.seedIfNeeded(into: dataDir, bundledDirectory: bundleDir)
+        XCTAssertTrue(report2.seededFiles.isEmpty)
+        XCTAssertEqual(Set(report2.alreadyValidFiles), Set(["GeoSite.dat", "GeoIP.dat"]))
+        XCTAssertEqual(try Data(contentsOf: dataDir.appendingPathComponent("GeoIP.dat")), customValidGeoIP)
+
+        // 3. Truncated/corrupt GeoSite.dat (< 64 KiB) -> replaced atomically, valid GeoIP.dat untouched.
+        try Data(repeating: 0x01, count: 1024).write(to: dataDir.appendingPathComponent("GeoSite.dat"))
+        let report3 = try GeoDataSeeder.seedIfNeeded(into: dataDir, bundledDirectory: bundleDir)
+        XCTAssertEqual(report3.seededFiles, ["GeoSite.dat"])
+        XCTAssertEqual(report3.alreadyValidFiles, ["GeoIP.dat"])
+        XCTAssertEqual(try Data(contentsOf: dataDir.appendingPathComponent("GeoSite.dat")), validGeoSite)
+        XCTAssertEqual(try Data(contentsOf: dataDir.appendingPathComponent("GeoIP.dat")), customValidGeoIP)
+    }
+
+    func testGeoDataSeederDerivesResourcesFromMihomoBinaryPath() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("aurelix-geo-bundle-\(UUID().uuidString)", isDirectory: true)
+        let helpersDir = tempRoot.appendingPathComponent("Aurelix.app/Contents/Helpers", isDirectory: true)
+        let resourcesDir = tempRoot.appendingPathComponent("Aurelix.app/Contents/Resources", isDirectory: true)
+        let dataDir = tempRoot.appendingPathComponent("tun-data", isDirectory: true)
+        try fm.createDirectory(at: helpersDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: resourcesDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let binaryPath = helpersDir.appendingPathComponent("mihomo").path
+        let payload = Data(repeating: 0xAB, count: Int(GeoDataSeeder.minimumValidFileSize) + 64)
+        try payload.write(to: resourcesDir.appendingPathComponent("GeoSite.dat"))
+        try payload.write(to: resourcesDir.appendingPathComponent("GeoIP.dat"))
+
+        let report = try GeoDataSeeder.seedIfNeeded(
+            into: dataDir,
+            derivedFromMihomoBinaryPath: binaryPath
+        )
+        XCTAssertEqual(Set(report.seededFiles), Set(["GeoSite.dat", "GeoIP.dat"]))
+        XCTAssertTrue(GeoDataSeeder.isValidGeoDataFile(at: dataDir.appendingPathComponent("GeoSite.dat")))
+        XCTAssertTrue(GeoDataSeeder.isValidGeoDataFile(at: dataDir.appendingPathComponent("GeoIP.dat")))
+    }
+
+    func testProcessManagerFailsFastWhenKernelExitsEarlyAndSeedsGeoData() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("aurelix-proc-test-\(UUID().uuidString)", isDirectory: true)
+        let dataDir = tempRoot.appendingPathComponent("data", isDirectory: true)
+        let bundleDir = tempRoot.appendingPathComponent("bundle", isDirectory: true)
+        try fm.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let payload = Data(repeating: 0xCD, count: Int(GeoDataSeeder.minimumValidFileSize) + 64)
+        try payload.write(to: bundleDir.appendingPathComponent("GeoSite.dat"))
+        try payload.write(to: bundleDir.appendingPathComponent("GeoIP.dat"))
+
+        let fakeBinary = tempRoot.appendingPathComponent("fake-mihomo.sh")
+        let script = """
+        #!/bin/sh
+        echo "fatal: simulated invalid config" >&2
+        exit 2
+        """
+        try script.write(to: fakeBinary, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBinary.path)
+
+        let sockPath = "/tmp/aurelix-early-\(UUID().uuidString.prefix(8)).sock"
+        let paths = AppPaths(applicationSupportDirectory: dataDir, userSocketPath: sockPath)
+        let manager = MihomoProcessManager(
+            paths: paths,
+            binaryURLProvider: { fakeBinary },
+            geoDataSourceDirectory: bundleDir
+        )
+
+        let startTime = Date()
+        do {
+            _ = try await manager.start(readinessTimeout: 5.0)
+            XCTFail("Expected start() to fail when fake kernel exits immediately.")
+        } catch let error as AurelixError {
+            let elapsed = Date().timeIntervalSince(startTime)
+            XCTAssertLessThan(elapsed, 2.0, "Should detect early process exit immediately instead of waiting for 5s timeout.")
+            guard case .kernelStartFailed(let reason) = error else {
+                XCTFail("Expected kernelStartFailed, got \(error)")
+                return
+            }
+            XCTAssertTrue(reason.contains("status 2"), "Expected exit status in error: \(reason)")
+            XCTAssertTrue(reason.contains("simulated invalid config"), "Expected captured stderr output in error: \(reason)")
+        }
+
+        // Verify geodata seeding occurred before launching the kernel.
+        XCTAssertTrue(GeoDataSeeder.isValidGeoDataFile(at: dataDir.appendingPathComponent("GeoSite.dat")))
+        XCTAssertTrue(GeoDataSeeder.isValidGeoDataFile(at: dataDir.appendingPathComponent("GeoIP.dat")))
+    }
+
+    func testConfigBuilderEmitsDisabledTunBlockWhenIncludeTunConfigIsTrue() throws {
+        let source = """
+        proxies:
+          - name: Test
+            type: ss
+        rules:
+          - MATCH,DIRECT
+        """
+        let runtime = try MihomoConfigBuilder.buildRuntimeConfig(
+            from: source,
+            options: MihomoRuntimeOptions(
+                mixedPort: 7890,
+                socketPath: "/var/run/aurelix-mihomo.sock",
+                tunEnabled: false,
+                includeTunConfig: true
+            )
+        )
+        XCTAssertTrue(runtime.contains("tun:\n  enable: false\n  stack: system"))
+        XCTAssertTrue(runtime.contains("dns-hijack:"))
+        XCTAssertTrue(runtime.contains("external-controller-unix: \"/var/run/aurelix-mihomo.sock\""))
+    }
 }
 
 private final class LocalMockUDSServer: @unchecked Sendable {

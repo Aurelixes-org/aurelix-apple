@@ -6,7 +6,7 @@
 ## Sync Metadata
 
 - **Package**: `@aurelix/contracts@0.1.0`
-- **Source Commit**: `e8d98b2`
+- **Source Commit**: `6e3408f`
 - **Total Schemas**: 293
 - **Client Subset Schemas**: 34
 - **Failed Conversions**: 0

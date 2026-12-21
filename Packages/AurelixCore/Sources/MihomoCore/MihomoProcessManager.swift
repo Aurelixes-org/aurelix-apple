@@ -2,12 +2,39 @@ import AurelixShared
 import Darwin
 import Foundation
 
+private final class RecentOutputBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private let maxLines: Int
+    private var lines: [String] = []
+
+    init(maxLines: Int = 20) {
+        self.maxLines = maxLines
+    }
+
+    func append(_ line: String) {
+        lock.lock()
+        lines.append(line)
+        if lines.count > maxLines {
+            lines.removeFirst(lines.count - maxLines)
+        }
+        lock.unlock()
+    }
+
+    func summary(tail count: Int = 5) -> String {
+        lock.lock()
+        let tail = lines.suffix(count)
+        lock.unlock()
+        return tail.joined(separator: " | ")
+    }
+}
+
 public actor MihomoProcessManager {
     public typealias ExitHandler = @Sendable (Int32) -> Void
     public typealias OutputHandler = @Sendable (String) -> Void
 
     private let paths: AppPaths
     private let binaryURLProvider: @Sendable () -> URL?
+    private let geoDataSourceDirectory: URL?
     private var process: Process?
     private var isStoppingIntentionally = false
     private var onUnexpectedExit: ExitHandler?
@@ -15,10 +42,12 @@ public actor MihomoProcessManager {
 
     public init(
         paths: AppPaths = .default,
-        binaryURLProvider: @escaping @Sendable () -> URL? = { AppPaths.resolveMihomoBinaryURL() }
+        binaryURLProvider: @escaping @Sendable () -> URL? = { AppPaths.resolveMihomoBinaryURL() },
+        geoDataSourceDirectory: URL? = nil
     ) {
         self.paths = paths
         self.binaryURLProvider = binaryURLProvider
+        self.geoDataSourceDirectory = geoDataSourceDirectory
     }
 
     public func setHandlers(onOutput: OutputHandler?, onUnexpectedExit: ExitHandler?) {
@@ -30,7 +59,7 @@ public actor MihomoProcessManager {
         process?.isRunning ?? false
     }
 
-    public func start(runtimeConfigPath: URL? = nil) async throws -> MihomoVersion {
+    public func start(runtimeConfigPath: URL? = nil, readinessTimeout: TimeInterval = 6.0) async throws -> MihomoVersion {
         if let existing = process, existing.isRunning {
             let client = MihomoClient(socketPath: paths.userSocketPath)
             return try await client.getVersion()
@@ -42,6 +71,8 @@ public actor MihomoProcessManager {
         }
 
         try paths.ensureDirectoriesExist()
+        seedGeoDataIfNeeded(binaryURL: binaryURL)
+        removeUnwritableCacheDBIfNeeded()
         cleanupOrphanProcessAndSocket()
 
         let configURL = runtimeConfigPath ?? paths.runtimeConfigFile
@@ -65,10 +96,19 @@ public actor MihomoProcessManager {
         proc.standardError = outputPipe
 
         let outputCallback = self.onOutput
+        let startupOutput = RecentOutputBuffer()
         outputPipe.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let text = String(data: data, encoding: .utf8) else { return }
             for line in text.components(separatedBy: .newlines) where !line.isEmpty {
+                startupOutput.append(line)
+                #if DEBUG
+                fputs("[mihomo] \(line)\n", stderr)
+                #endif
                 outputCallback?(line)
             }
         }
@@ -78,7 +118,7 @@ public actor MihomoProcessManager {
             outputPipe.fileHandleForReading.readabilityHandler = nil
             let status = terminated.terminationStatus
             Task { [weak self] in
-                await self?.handleTermination(status: status)
+                await self?.handleTermination(process: terminated, status: status)
             }
         }
 
@@ -93,7 +133,11 @@ public actor MihomoProcessManager {
         persistPID(proc.processIdentifier)
 
         do {
-            return try await waitForReadiness(timeoutSeconds: 6.0)
+            return try await waitForReadiness(
+                process: proc,
+                startupOutput: startupOutput,
+                timeoutSeconds: readinessTimeout
+            )
         } catch {
             await stop()
             throw error
@@ -140,9 +184,40 @@ public actor MihomoProcessManager {
 
     // MARK: - Internals
 
-    private func handleTermination(status: Int32) {
+    private func seedGeoDataIfNeeded(binaryURL: URL) {
+        do {
+            let report = try GeoDataSeeder.seedIfNeeded(
+                into: paths.applicationSupportDirectory,
+                bundledDirectory: geoDataSourceDirectory,
+                derivedFromMihomoBinaryPath: binaryURL.path
+            )
+            if !report.seededFiles.isEmpty {
+                let message = "Seeded bundled geodata into \(paths.applicationSupportDirectory.path): \(report.seededFiles.joined(separator: ", "))"
+                #if DEBUG
+                fputs("[mihomo] \(message)\n", stderr)
+                #endif
+                onOutput?(message)
+            }
+            if !report.missingBundledFiles.isEmpty {
+                let message = "Bundled geodata not found for: \(report.missingBundledFiles.joined(separator: ", "))"
+                #if DEBUG
+                fputs("[mihomo] \(message)\n", stderr)
+                #endif
+                onOutput?(message)
+            }
+        } catch {
+            let message = "Failed to seed bundled geodata: \(error.localizedDescription)"
+            #if DEBUG
+            fputs("[mihomo] \(message)\n", stderr)
+            #endif
+            onOutput?(message)
+        }
+    }
+
+    private func handleTermination(process terminated: Process, status: Int32) {
+        guard self.process === terminated else { return }
         let wasIntentional = isStoppingIntentionally
-        process = nil
+        self.process = nil
         removePIDAndSocket()
 
         if !wasIntentional {
@@ -150,14 +225,22 @@ public actor MihomoProcessManager {
         }
     }
 
-    private func waitForReadiness(timeoutSeconds: TimeInterval) async throws -> MihomoVersion {
+    private func waitForReadiness(
+        process proc: Process,
+        startupOutput: RecentOutputBuffer,
+        timeoutSeconds: TimeInterval
+    ) async throws -> MihomoVersion {
         let client = MihomoClient(socketPath: paths.userSocketPath)
         let deadline = Date().addingTimeInterval(timeoutSeconds)
 
         while Date() < deadline {
-            if let proc = process, !proc.isRunning {
+            if !proc.isRunning {
+                // Allow a brief flush of any remaining pipe bytes before formatting the error.
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                let outputSummary = startupOutput.summary()
+                let suffix = outputSummary.isEmpty ? "" : " Output: \(outputSummary)"
                 throw AurelixError.kernelStartFailed(
-                    "Mihomo exited prematurely with status \(proc.terminationStatus)."
+                    "Mihomo exited prematurely with status \(proc.terminationStatus).\(suffix)"
                 )
             }
 
@@ -169,7 +252,29 @@ public actor MihomoProcessManager {
             try await Task.sleep(nanoseconds: 100_000_000)
         }
 
+        if !proc.isRunning {
+            let outputSummary = startupOutput.summary()
+            let suffix = outputSummary.isEmpty ? "" : " Output: \(outputSummary)"
+            throw AurelixError.kernelStartFailed(
+                "Mihomo exited prematurely with status \(proc.terminationStatus).\(suffix)"
+            )
+        }
+
+        let outputSummary = startupOutput.summary()
+        if !outputSummary.isEmpty {
+            throw AurelixError.kernelStartFailed(
+                "Mihomo control socket timed out after \(Int(timeoutSeconds))s. Last output: \(outputSummary)"
+            )
+        }
         throw AurelixError.kernelNotReady
+    }
+
+    private func removeUnwritableCacheDBIfNeeded() {
+        let cacheDB = paths.applicationSupportDirectory.appendingPathComponent("cache.db", isDirectory: false)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: cacheDB.path) && !fm.isWritableFile(atPath: cacheDB.path) {
+            try? fm.removeItem(at: cacheDB)
+        }
     }
 
     private func cleanupOrphanProcessAndSocket() {

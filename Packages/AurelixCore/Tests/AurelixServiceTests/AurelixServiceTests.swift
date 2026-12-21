@@ -422,4 +422,44 @@ final class AurelixServiceTests: XCTestCase {
             // Expected
         }
     }
+
+    func testSubscriptionPlanIsActiveTreatsTransientReconcileStatesAsActive() {
+        func makePlan(
+            status: MembershipStatus,
+            serviceState: MembershipServiceState?
+        ) -> SubscriptionPlan {
+            SubscriptionPlan(
+                membershipId: "m-1",
+                planName: "Pro",
+                startsAt: Date().addingTimeInterval(-3600),
+                expiresAt: Date().addingTimeInterval(3600),
+                monthlyTrafficBytes: 100_000,
+                usedTrafficBytes: 0,
+                connectionCode: "code",
+                status: status,
+                serviceState: serviceState
+            )
+        }
+
+        // Control restart / node reconcile transient states must remain active.
+        XCTAssertTrue(makePlan(status: .applied, serviceState: .active).isActive)
+        XCTAssertTrue(makePlan(status: .partial, serviceState: .limited).isActive)
+        XCTAssertTrue(makePlan(status: .pending, serviceState: .preparing).isActive)
+
+        // Blocked / terminated states must be inactive.
+        XCTAssertFalse(makePlan(status: .expired, serviceState: .expired).isActive)
+        XCTAssertFalse(makePlan(status: .cancelled, serviceState: .cancelled).isActive)
+        XCTAssertFalse(makePlan(status: .quotaExhausted, serviceState: .paused).isActive)
+        XCTAssertFalse(makePlan(status: .userDisabled, serviceState: .pausing).isActive)
+
+        // Fallback when serviceState is omitted.
+        XCTAssertTrue(makePlan(status: .applied, serviceState: nil).isActive)
+        XCTAssertTrue(makePlan(status: .partial, serviceState: nil).isActive)
+        XCTAssertTrue(makePlan(status: .pending, serviceState: nil).isActive)
+        XCTAssertFalse(makePlan(status: .expired, serviceState: nil).isActive)
+        XCTAssertFalse(makePlan(status: .planClosed, serviceState: nil).isActive)
+        XCTAssertFalse(makePlan(status: .userDisabled, serviceState: nil).isActive)
+        XCTAssertFalse(makePlan(status: .quotaExhausted, serviceState: nil).isActive)
+        XCTAssertFalse(makePlan(status: .cancelled, serviceState: nil).isActive)
+    }
 }

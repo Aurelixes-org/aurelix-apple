@@ -8,6 +8,11 @@ public protocol SystemProxyBackend: Sendable {
     func applyProxyState(_ state: NetworkServiceProxyState) throws
     func readDNSServers(for serviceName: String) throws -> [String]
     func applyDNSServers(_ servers: [String], for serviceName: String) throws
+    func flushDNSCache()
+}
+
+public extension SystemProxyBackend {
+    func flushDNSCache() {}
 }
 
 public struct MacOSNetworkSetupBackend: SystemProxyBackend {
@@ -100,6 +105,16 @@ public struct MacOSNetworkSetupBackend: SystemProxyBackend {
         } else {
             _ = try runNetworksetup(["-setdnsservers", serviceName] + servers)
         }
+    }
+
+    public func flushDNSCache() {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/dscacheutil")
+        proc.arguments = ["-flushcache"]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try? proc.run()
+        proc.waitUntilExit()
     }
 
     // MARK: - Internals

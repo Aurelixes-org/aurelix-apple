@@ -159,20 +159,34 @@ public actor SystemProxyManager {
     }
 
     public func disableTunDNS() throws {
-        guard let snapshot = Self.loadDNSSnapshot(from: paths.tunDNSSnapshotFile) else {
-            return
-        }
-
         var firstError: Error?
-        for original in snapshot.services {
-            do {
-                try backend.applyDNSServers(original.dnsServers, for: original.serviceName)
-            } catch {
-                if firstError == nil { firstError = error }
+
+        if let snapshot = Self.loadDNSSnapshot(from: paths.tunDNSSnapshotFile) {
+            for original in snapshot.services {
+                do {
+                    try backend.applyDNSServers(original.dnsServers, for: original.serviceName)
+                } catch {
+                    if firstError == nil { firstError = error }
+                }
+            }
+            try? FileManager.default.removeItem(at: paths.tunDNSSnapshotFile)
+        } else if let activeServices = try? backend.activeNetworkServices() {
+            // Fallback: even if the snapshot file is missing, clear any stale TUN DNS (198.18.0.2).
+            for service in activeServices {
+                if let current = try? backend.readDNSServers(for: service),
+                   current == SystemProxyDefaults.tunDNSServers {
+                    do {
+                        try backend.applyDNSServers([], for: service)
+                    } catch {
+                        if firstError == nil { firstError = error }
+                    }
+                }
             }
         }
 
-        try? FileManager.default.removeItem(at: paths.tunDNSSnapshotFile)
+        // Flush macOS DNS cache so stale 198.18.x.x Fake-IP answers don't linger after leaving TUN.
+        backend.flushDNSCache()
+
         if let firstError {
             throw firstError
         }

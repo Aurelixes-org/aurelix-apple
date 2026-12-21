@@ -156,12 +156,46 @@ final class SystemProxyCoreTests: XCTestCase {
         XCTAssertFalse(recovered)
         XCTAssertEqual(try backend.readProxyState(for: "Wi-Fi"), corporate)
     }
+
+    func testDisableTunDNSClearsStaleTunDNSWithoutSnapshotAndFlushesCache() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("aurelix-tun-fallback-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let paths = AppPaths(applicationSupportDirectory: tmp)
+
+        let backend = MockSystemProxyBackend(
+            initialStates: [
+                "Wi-Fi": NetworkServiceProxyState(
+                    serviceName: "Wi-Fi",
+                    http: ProxyEndpointConfig(enabled: false, host: "", port: 0),
+                    https: ProxyEndpointConfig(enabled: false, host: "", port: 0),
+                    socks: ProxyEndpointConfig(enabled: false, host: "", port: 0),
+                    bypassDomains: []
+                ),
+            ],
+            initialDNS: [
+                "Wi-Fi": SystemProxyDefaults.tunDNSServers,
+            ]
+        )
+
+        let manager = SystemProxyManager(paths: paths, backend: backend)
+        try await manager.disableTunDNS()
+
+        XCTAssertEqual(try backend.readDNSServers(for: "Wi-Fi"), [String]())
+        XCTAssertEqual(backend.flushCount, 1)
+    }
 }
 
 private final class MockSystemProxyBackend: SystemProxyBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var states: [String: NetworkServiceProxyState]
     private var dnsByService: [String: [String]]
+    private var _flushCount = 0
+
+    var flushCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _flushCount
+    }
 
     init(
         initialStates: [String: NetworkServiceProxyState],
@@ -201,6 +235,12 @@ private final class MockSystemProxyBackend: SystemProxyBackend, @unchecked Senda
     func applyDNSServers(_ servers: [String], for serviceName: String) throws {
         lock.lock()
         dnsByService[serviceName] = servers
+        lock.unlock()
+    }
+
+    func flushDNSCache() {
+        lock.lock()
+        _flushCount += 1
         lock.unlock()
     }
 }

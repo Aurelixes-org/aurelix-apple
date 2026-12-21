@@ -472,9 +472,19 @@ public struct SubscriptionPlan: Codable, Sendable, Equatable, Identifiable {
 
     public var isActive: Bool {
         if let serviceState {
-            return serviceState == .active
+            switch serviceState {
+            case .active, .limited, .preparing:
+                return true
+            case .pausing, .paused, .expired, .cancelled, .unknown:
+                return false
+            }
         }
-        return status == .applied || status == .partial
+        switch status {
+        case .applied, .partial, .pending:
+            return true
+        case .expired, .planClosed, .userDisabled, .quotaExhausted, .cancelled, .unknown:
+            return false
+        }
     }
 
     /// `nil` or `0` means unlimited devices; positive integer is the hard device cap for this plan.

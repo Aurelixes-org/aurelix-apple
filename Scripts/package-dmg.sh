@@ -47,6 +47,15 @@ if [[ ! -x "${MIHOMO_BIN}" ]]; then
   "${ROOT_DIR}/Scripts/fetch-mihomo.sh"
 fi
 
+GEOSITE_DAT="${ROOT_DIR}/App/Resources/Geodata/GeoSite.dat"
+GEOIP_DAT="${ROOT_DIR}/App/Resources/Geodata/GeoIP.dat"
+if [[ ! -f "${GEOSITE_DAT}" || ! -f "${GEOIP_DAT}" ]] \
+  || [[ "$(wc -c < "${GEOSITE_DAT}" | tr -d '[:space:]')" -lt 65536 ]] \
+  || [[ "$(wc -c < "${GEOIP_DAT}" | tr -d '[:space:]')" -lt 65536 ]]; then
+  echo "[package-dmg] GeoSite.dat / GeoIP.dat missing or corrupt; fetching from MetaCubeX/meta-rules-dat..."
+  "${ROOT_DIR}/Scripts/fetch-geodata.sh"
+fi
+
 if [[ "${AD_HOC}" -eq 0 ]]; then
   : "${AURELIX_SIGN_IDENTITY:?Set AURELIX_SIGN_IDENTITY (e.g. 'Developer ID Application: ...') or pass --ad-hoc}"
   if [[ "${SKIP_NOTARIZE}" -eq 0 ]]; then
