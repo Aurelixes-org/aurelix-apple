@@ -50,6 +50,7 @@ enum I18nKey {
     case loginNoAccountPrompt
     case loginRegisterAction
     case loginFooterDevicePrefix
+    case loginRestoringSession
 
     // Overview & Kernel Status
     case overviewNotConnected
@@ -287,6 +288,7 @@ enum I18nCatalog {
         case .loginNoAccountPrompt: return "还没有账户？"
         case .loginRegisterAction: return "注册账户"
         case .loginFooterDevicePrefix: return "设备"
+        case .loginRestoringSession: return "正在恢复登录状态…"
 
         // Overview & Kernel Status
         case .overviewNotConnected: return "未连接"
@@ -524,6 +526,7 @@ enum I18nCatalog {
         case .loginNoAccountPrompt: return "Don't have an account?"
         case .loginRegisterAction: return "Create account"
         case .loginFooterDevicePrefix: return "Device"
+        case .loginRestoringSession: return "Restoring session…"
 
         // Overview & Kernel Status
         case .overviewNotConnected: return "Not Connected"

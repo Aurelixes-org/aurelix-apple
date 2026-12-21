@@ -7,6 +7,7 @@ public final class AccountStore: ObservableObject {
     public let serverURL: URL
     public var serverURLString: String { serverURL.absoluteString }
 
+    @Published public private(set) var isRestoringSession = true
     @Published public private(set) var isAuthenticated = false
     @Published public private(set) var isBusy = false
     @Published public private(set) var accountSummary: AccountSummary?
@@ -77,15 +78,22 @@ public final class AccountStore: ObservableObject {
         deviceMetadata = try? hwidProvider.deviceMetadata()
         await refreshProfileList()
 
+        let hasRestoredSession: Bool
         do {
-            if try await authManager.restoreSession() != nil {
-                isAuthenticated = true
-                await refreshAccountAndDevices()
-                await syncPrimaryIfNeeded()
-                startHourlyAutoSync()
-            }
+            hasRestoredSession = (try await authManager.restoreSession()) != nil
         } catch {
+            hasRestoredSession = false
             lastErrorNotice = AppNoticeMapper.map(error)
+        }
+
+        if hasRestoredSession {
+            isAuthenticated = true
+            isRestoringSession = false
+            await refreshAccountAndDevices()
+            await syncPrimaryIfNeeded()
+            startHourlyAutoSync()
+        } else {
+            isRestoringSession = false
         }
     }
 

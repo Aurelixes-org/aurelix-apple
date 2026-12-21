@@ -63,13 +63,50 @@ private struct RootGateView: View {
 
     var body: some View {
         Group {
-            if accountStore.isAuthenticated {
+            if accountStore.isRestoringSession {
+                SessionRestoreSplashView()
+            } else if accountStore.isAuthenticated {
                 MainWindowView(appStore: appStore)
             } else {
                 LoginView(accountStore: accountStore)
             }
         }
+        .animation(.easeInOut(duration: 0.18), value: accountStore.isRestoringSession)
         .animation(.easeInOut(duration: 0.18), value: accountStore.isAuthenticated)
+    }
+}
+
+private struct SessionRestoreSplashView: View {
+    @EnvironmentObject private var i18n: I18nStore
+
+    var body: some View {
+        ZStack {
+            AurelixTheme.canvas
+                .ignoresSafeArea()
+
+            VStack(spacing: 16) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(AurelixTheme.surfaceElevated)
+                        .frame(width: 56, height: 56)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(AurelixTheme.ruleStrong, lineWidth: 1)
+                        )
+                    AurelixMarkShape()
+                        .fill(AurelixTheme.accent)
+                        .frame(width: 30, height: 30)
+                }
+
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(i18n.text(.loginRestoringSession))
+                        .font(.system(size: 13))
+                        .foregroundStyle(AurelixTheme.inkSecondary)
+                }
+            }
+        }
     }
 }
 
