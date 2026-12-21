@@ -88,6 +88,9 @@ if [[ "${AD_HOC}" -eq 0 ]]; then
   fi
 fi
 
+mkdir -p "${OUTPUT_DIR}"
+OUTPUT_DIR="$(cd "${OUTPUT_DIR}" && pwd)"
+
 BUILD_DIR="${OUTPUT_DIR}/build"
 STAGE_DIR="${OUTPUT_DIR}/dmg-stage"
 rm -rf "${BUILD_DIR}" "${STAGE_DIR}"

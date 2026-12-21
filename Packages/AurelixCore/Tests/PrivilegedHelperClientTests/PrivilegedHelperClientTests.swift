@@ -23,7 +23,7 @@ final class PrivilegedHelperClientTests: XCTestCase {
                 let n = read(clientFD, &buf, buf.count)
                 guard n > 0 else { continue }
                 let raw = Data(buf[0..<n])
-                let trimmed = raw.split(separator: 0x0A).first.map(Data.init) ?? raw
+                let trimmed = raw.firstIndex(of: 0x0A).map { Data(raw[..<$0]) } ?? raw
 
                 let request = try? JSONDecoder().decode(HelperIPCRequest.self, from: trimmed)
                 let response: HelperIPCResponse
