@@ -101,8 +101,10 @@ public actor SystemProxyManager {
                 }
             }
             enabled = true
+            ProxyWatchdogController.shared.arm(paths: paths)
         } catch {
             enabled = false
+            ProxyWatchdogController.shared.disarmIfIdle(paths: paths)
             throw error
         }
     }
@@ -126,6 +128,7 @@ public actor SystemProxyManager {
             }
 
             try? FileManager.default.removeItem(at: paths.proxySnapshotFile)
+            ProxyWatchdogController.shared.disarmIfIdle(paths: paths)
             if let firstError {
                 throw firstError
             }
@@ -196,8 +199,10 @@ public actor SystemProxyManager {
                 for service in activeServices {
                     try backend.applyDNSServers(dnsServers, for: service)
                 }
+                ProxyWatchdogController.shared.arm(paths: paths)
             } catch {
                 Self.restoreTunDNSSynchronouslyIfNeeded(paths: paths, backend: backend, onlyIfMatchingApplied: false)
+                ProxyWatchdogController.shared.disarmIfIdle(paths: paths)
                 throw error
             }
         }
@@ -234,6 +239,7 @@ public actor SystemProxyManager {
 
             // Flush macOS DNS cache so stale 198.18.x.x Fake-IP answers don't linger after leaving TUN.
             backend.flushDNSCache()
+            ProxyWatchdogController.shared.disarmIfIdle(paths: paths)
 
             if let firstError {
                 throw firstError
@@ -281,7 +287,15 @@ public actor SystemProxyManager {
         }
 
         var restoredAny = false
-        for original in snapshot.services {
+        let primaryOrder = (try? backend.activeNetworkServices()) ?? []
+        let orderedServices = snapshot.services.sorted { lhs, rhs in
+            let lIdx = primaryOrder.firstIndex(of: lhs.serviceName) ?? Int.max
+            let rIdx = primaryOrder.firstIndex(of: rhs.serviceName) ?? Int.max
+            if lIdx != rIdx { return lIdx < rIdx }
+            return lhs.serviceName < rhs.serviceName
+        }
+
+        for original in orderedServices {
             if onlyIfMatchingApplied {
                 if let current = try? backend.readProxyState(for: original.serviceName),
                    !current.pointsTo(host: snapshot.appliedHost, port: snapshot.appliedPort) {

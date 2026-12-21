@@ -148,11 +148,78 @@ public final class ProxyStore: ObservableObject {
         }
     }
 
+    /// Ensures Mihomo's built-in `GLOBAL` selector routes through the primary proxy group
+    /// (e.g. `Proxy`) instead of Mihomo's default `DIRECT`, so Global mode follows the user's
+    /// selected node in `Proxy`. Respects any explicit non-DIRECT/REJECT choice the user made.
+    public func ensureGlobalGroupUsesProxy(using client: MihomoClient) async {
+        guard let globalGroup = groups.first(where: { $0.name == "GLOBAL" }),
+              let members = globalGroup.all,
+              !members.isEmpty else {
+            return
+        }
+
+        let current = globalGroup.now?.uppercased() ?? ""
+        guard current.isEmpty || current == "DIRECT" || current == "REJECT" else {
+            return
+        }
+
+        let primaryGroupName = groups.first(where: { $0.name != "GLOBAL" })?.name
+        let preferredTarget: String?
+        if let primaryGroupName, members.contains(primaryGroupName) {
+            preferredTarget = primaryGroupName
+        } else if members.contains("Proxy") {
+            preferredTarget = "Proxy"
+        } else {
+            preferredTarget = members.first { candidate in
+                let upper = candidate.uppercased()
+                return upper != "DIRECT" && upper != "REJECT" && upper != "GLOBAL"
+            }
+        }
+
+        guard let target = preferredTarget else { return }
+        try? await select(proxy: target, in: "GLOBAL", using: client)
+    }
+
     public func select(proxy: String, in group: String, using client: MihomoClient) async throws {
+        let previousNow = groups.first(where: { $0.name == group })?.now
+        let previousSaved = selectedProxiesByGroup[group]
+
+        // Optimistically update local selection immediately so UI switching is instant and smooth.
         selectedProxiesByGroup[group] = proxy
         persistSelectedByGroup()
-        try await client.selectProxy(group: group, proxy: proxy)
-        try await refresh(using: client)
+        updateLocalGroupSelection(groupName: group, proxyName: proxy)
+
+        do {
+            try await client.selectProxy(group: group, proxy: proxy)
+        } catch {
+            // Roll back local state if Mihomo rejected the switch.
+            if let previousSaved {
+                selectedProxiesByGroup[group] = previousSaved
+            } else {
+                selectedProxiesByGroup.removeValue(forKey: group)
+            }
+            persistSelectedByGroup()
+            if let previousNow {
+                updateLocalGroupSelection(groupName: group, proxyName: previousNow)
+            }
+            throw error
+        }
+    }
+
+    private func updateLocalGroupSelection(groupName: String, proxyName: String) {
+        groups = groups.map { item in
+            guard item.name == groupName else { return item }
+            let updated = MihomoProxyNode(
+                name: item.name,
+                type: item.type,
+                now: proxyName,
+                all: item.all,
+                alive: item.alive,
+                history: item.history
+            )
+            nodesByName[item.name] = updated
+            return updated
+        }
     }
 
     /// Probes all members in `group` directly (local -> node 1-RTT: TCP connect for TCP nodes,

@@ -61,36 +61,49 @@ public struct MacOSNetworkSetupBackend: SystemProxyBackend {
 
     public func applyProxyState(_ state: NetworkServiceProxyState) throws {
         let service = state.serviceName
+        var firstError: Error?
+
+        func runBestEffort(_ args: [String]) {
+            do {
+                _ = try runNetworksetup(args)
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
 
         // HTTP proxy
         if state.http.enabled && !state.http.host.isEmpty && state.http.port > 0 {
-            _ = try runNetworksetup(["-setwebproxy", service, state.http.host, "\(state.http.port)"])
-            _ = try runNetworksetup(["-setwebproxystate", service, "on"])
+            runBestEffort(["-setwebproxy", service, state.http.host, "\(state.http.port)"])
+            runBestEffort(["-setwebproxystate", service, "on"])
         } else {
-            _ = try runNetworksetup(["-setwebproxystate", service, "off"])
+            runBestEffort(["-setwebproxystate", service, "off"])
         }
 
         // HTTPS proxy
         if state.https.enabled && !state.https.host.isEmpty && state.https.port > 0 {
-            _ = try runNetworksetup(["-setsecurewebproxy", service, state.https.host, "\(state.https.port)"])
-            _ = try runNetworksetup(["-setsecurewebproxystate", service, "on"])
+            runBestEffort(["-setsecurewebproxy", service, state.https.host, "\(state.https.port)"])
+            runBestEffort(["-setsecurewebproxystate", service, "on"])
         } else {
-            _ = try runNetworksetup(["-setsecurewebproxystate", service, "off"])
+            runBestEffort(["-setsecurewebproxystate", service, "off"])
         }
 
         // SOCKS proxy
         if state.socks.enabled && !state.socks.host.isEmpty && state.socks.port > 0 {
-            _ = try runNetworksetup(["-setsocksfirewallproxy", service, state.socks.host, "\(state.socks.port)"])
-            _ = try runNetworksetup(["-setsocksfirewallproxystate", service, "on"])
+            runBestEffort(["-setsocksfirewallproxy", service, state.socks.host, "\(state.socks.port)"])
+            runBestEffort(["-setsocksfirewallproxystate", service, "on"])
         } else {
-            _ = try runNetworksetup(["-setsocksfirewallproxystate", service, "off"])
+            runBestEffort(["-setsocksfirewallproxystate", service, "off"])
         }
 
         // Bypass domains
         if state.bypassDomains.isEmpty {
-            _ = try runNetworksetup(["-setproxybypassdomains", service, "Empty"])
+            runBestEffort(["-setproxybypassdomains", service, "Empty"])
         } else {
-            _ = try runNetworksetup(["-setproxybypassdomains", service] + state.bypassDomains)
+            runBestEffort(["-setproxybypassdomains", service] + state.bypassDomains)
+        }
+
+        if let firstError {
+            throw firstError
         }
     }
 

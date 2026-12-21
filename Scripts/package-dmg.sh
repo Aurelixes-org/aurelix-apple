@@ -165,6 +165,9 @@ echo "[package-dmg] Signing embedded helpers and app bundle..."
 if [[ -f "${APP_PATH}/Contents/Helpers/aurelix-core" ]]; then
   sign_item "${APP_PATH}/Contents/Helpers/aurelix-core"
 fi
+if [[ -f "${APP_PATH}/Contents/Helpers/aurelix-watchdog" ]]; then
+  sign_item "${APP_PATH}/Contents/Helpers/aurelix-watchdog"
+fi
 if [[ -f "${APP_PATH}/Contents/Library/LaunchDaemons/link.aurelixes.macos.helper" ]]; then
   sign_item "${APP_PATH}/Contents/Library/LaunchDaemons/link.aurelixes.macos.helper"
 fi
@@ -189,20 +192,6 @@ sign_item "${APP_PATH}" --entitlements "${ROOT_DIR}/App/Support/Aurelix.entitlem
 echo "[package-dmg] Verifying app bundle signature..."
 codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
 
-echo "[package-dmg] Creating Sparkle ZIP archive at ${ZIP_PATH}..."
-ditto -c -k --sequesterRsrc --keepParent "${APP_PATH}" "${ZIP_PATH}"
-
-if [[ "${AD_HOC}" -eq 0 && "${SKIP_NOTARIZE}" -eq 0 ]]; then
-  echo "[package-dmg] Submitting Sparkle ZIP for Apple notarization..."
-  xcrun notarytool submit "${ZIP_PATH}" \
-    --keychain-profile "${AURELIX_NOTARY_PROFILE}" \
-    --wait
-  xcrun stapler staple "${APP_PATH}"
-  # Re-archive the stapled app bundle so Sparkle installs a stapled .app
-  rm -f "${ZIP_PATH}"
-  ditto -c -k --sequesterRsrc --keepParent "${APP_PATH}" "${ZIP_PATH}"
-fi
-
 echo "[package-dmg] Creating DMG at ${DMG_PATH}..."
 cp -R "${APP_PATH}" "${STAGE_DIR}/Aurelix.app"
 ln -s /Applications "${STAGE_DIR}/Applications"
@@ -220,17 +209,21 @@ if [[ "${AD_HOC}" -eq 0 ]]; then
 fi
 
 if [[ "${SKIP_NOTARIZE}" -eq 0 ]]; then
-  echo "[package-dmg] Submitting DMG for Apple notarization..."
+  echo "[package-dmg] Submitting DMG for Apple notarization (covers both DMG and embedded Aurelix.app)..."
   xcrun notarytool submit "${DMG_PATH}" \
     --keychain-profile "${AURELIX_NOTARY_PROFILE}" \
     --wait
 
-  echo "[package-dmg] Stapling notarization ticket..."
+  echo "[package-dmg] Stapling notarization ticket to DMG and Aurelix.app..."
   xcrun stapler staple "${DMG_PATH}"
+  xcrun stapler staple "${APP_PATH}"
 
   echo "[package-dmg] Assessing Gatekeeper acceptance..."
   spctl --assess --type open --context context:primary-signature --verbose=2 "${DMG_PATH}"
 fi
+
+echo "[package-dmg] Creating Sparkle ZIP archive at ${ZIP_PATH}..."
+ditto -c -k --sequesterRsrc --keepParent "${APP_PATH}" "${ZIP_PATH}"
 
 shasum -a 256 "${DMG_PATH}" > "${DMG_PATH}.sha256"
 shasum -a 256 "${ZIP_PATH}" > "${ZIP_PATH}.sha256"

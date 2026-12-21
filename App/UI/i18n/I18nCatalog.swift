@@ -132,6 +132,7 @@ enum I18nKey {
     case planStatePaused
     case planStateExpired
     case planStateCancelled
+    case proxiesSwitchedFormat
 
     // Proxies
     case proxiesSearchPlaceholder
@@ -222,14 +223,9 @@ enum I18nKey {
     case menuSignInAction
     case menuCheckUpdates
     case menuQuit
-    case menuPlanPrefix
-    case menuSystemProxyActive
-    case menuEnableSystemProxy
-    case menuTunActive
-    case menuEnableTun
-    case menuTunInstallHint
+    case menuSystemProxy
+    case menuEnhancedMode
     case menuRoutingModeFormat
-    case menuSyncSubscription
     case menuFavoriteNodes
     case menuQuickNodeFormat
     case menuStopKernel
@@ -368,6 +364,7 @@ enum I18nCatalog {
         case .planStatePreparing: return "准备中"
         case .planStateLimited: return "受限"
         case .planStatePaused: return "已暂停"
+        case .proxiesSwitchedFormat: return "已切换至 %@"
         case .planStateExpired: return "已过期"
         case .planStateCancelled: return "已取消"
 
@@ -460,14 +457,9 @@ enum I18nCatalog {
         case .menuSignInAction: return "打开登录窗口…"
         case .menuCheckUpdates: return "检查更新…"
         case .menuQuit: return "退出 Aurelix"
-        case .menuPlanPrefix: return "套餐"
-        case .menuSystemProxyActive: return "系统代理（已开启）"
-        case .menuEnableSystemProxy: return "开启系统代理"
-        case .menuTunActive: return "增强模式（已开启）"
-        case .menuEnableTun: return "开启增强模式"
-        case .menuTunInstallHint: return "增强模式（需先在设置中安装服务）"
+        case .menuSystemProxy: return "系统代理"
+        case .menuEnhancedMode: return "增强模式"
         case .menuRoutingModeFormat: return "路由模式：%@"
-        case .menuSyncSubscription: return "同步最新订阅"
         case .menuFavoriteNodes: return "收藏节点"
         case .menuQuickNodeFormat: return "快速切换（%@）"
         case .menuStopKernel: return "断开服务"
@@ -603,6 +595,7 @@ enum I18nCatalog {
         case .planDevicesUnlimitedFormat: return "Devices %d · Unlimited"
         case .planDevicesEmpty: return "No devices bound to this plan yet. Connecting will bind this Mac automatically."
         case .planStateActive: return "ACTIVE"
+        case .proxiesSwitchedFormat: return "Switched to %@"
         case .planStatePreparing: return "PREPARING"
         case .planStateLimited: return "LIMITED"
         case .planStatePaused: return "PAUSED"
@@ -698,14 +691,9 @@ enum I18nCatalog {
         case .menuSignInAction: return "Sign In…"
         case .menuCheckUpdates: return "Check for Updates…"
         case .menuQuit: return "Quit Aurelix"
-        case .menuPlanPrefix: return "Plan"
-        case .menuSystemProxyActive: return "System Proxy (Active)"
-        case .menuEnableSystemProxy: return "Enable System Proxy"
-        case .menuTunActive: return "Enhanced Mode (Active)"
-        case .menuEnableTun: return "Enable Enhanced Mode"
-        case .menuTunInstallHint: return "Enhanced Mode (Install Service in Settings)"
+        case .menuSystemProxy: return "System Proxy"
+        case .menuEnhancedMode: return "Enhanced Mode"
         case .menuRoutingModeFormat: return "Routing Mode: %@"
-        case .menuSyncSubscription: return "Sync Subscription"
         case .menuFavoriteNodes: return "Favorite Nodes"
         case .menuQuickNodeFormat: return "Quick Node (%@)"
         case .menuStopKernel: return "Disconnect Service"

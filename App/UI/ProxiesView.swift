@@ -34,34 +34,72 @@ struct ProxiesView: View {
     @State private var searchVisibleGroups: Set<String> = []
     @State private var searchByGroup: [String: String] = [:]
     @State private var sortOrder: ProxySortOrder = .original
+    @State private var switchToastMessage: String?
+    @State private var switchToastTask: Task<Void, Never>?
 
     var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-            Rectangle().fill(AurelixTheme.rule).frame(height: 1)
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                headerBar
+                Rectangle().fill(AurelixTheme.rule).frame(height: 1)
 
-            if proxyStore.groups.isEmpty {
-                emptyState(
-                    icon: "tray",
-                    title: i18n.text(.proxiesEmptyGroupsTitle),
-                    subtitle: i18n.text(.proxiesEmptyGroupsSubtitle)
-                )
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 14) {
-                        ForEach(proxyStore.groups) { group in
-                            groupAccordionCard(group)
+                if proxyStore.groups.isEmpty {
+                    emptyState(
+                        icon: "tray",
+                        title: i18n.text(.proxiesEmptyGroupsTitle),
+                        subtitle: i18n.text(.proxiesEmptyGroupsSubtitle)
+                    )
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 14) {
+                            ForEach(proxyStore.groups) { group in
+                                groupAccordionCard(group)
+                            }
                         }
+                        .padding(18)
                     }
-                    .padding(18)
                 }
             }
+
+            if let toast = switchToastMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AurelixTheme.accentText)
+                    Text(toast)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(AurelixTheme.ink)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(AurelixTheme.surfaceElevated, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(AurelixTheme.accentText.opacity(0.45), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.32), radius: 12, x: 0, y: 4)
+                .padding(.bottom, 18)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .animation(.easeOut(duration: 0.18), value: switchToastMessage)
         .onAppear {
             seedDefaultExpansionIfNeeded()
         }
         .onChange(of: proxyStore.groups.map(\.name)) { _ in
             seedDefaultExpansionIfNeeded()
+        }
+    }
+
+    private func triggerSwitchToast(for nodeName: String) {
+        switchToastTask?.cancel()
+        let display = ProxyRegionFlag.displayName(for: nodeName)
+        switchToastMessage = i18n.format(.proxiesSwitchedFormat, display)
+        switchToastTask = Task {
+            try? await Task.sleep(for: .milliseconds(1800))
+            guard !Task.isCancelled else { return }
+            switchToastMessage = nil
         }
     }
 
@@ -253,6 +291,8 @@ struct ProxiesView: View {
                                     : i18n.text(.proxiesPinFavoriteHelp),
                                 testHelp: i18n.text(.proxiesTestNodeHelp),
                                 onSelect: {
+                                    guard group.now != nodeName else { return }
+                                    triggerSwitchToast(for: nodeName)
                                     Task { await appStore.selectProxy(nodeName, in: group.name) }
                                 },
                                 onTestDelay: {
@@ -430,6 +470,13 @@ private struct CompactProxyNodeCard: View {
                         .foregroundStyle(AurelixTheme.ink)
                         .lineLimit(1)
                         .truncationMode(.tail)
+
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(AurelixTheme.accentText)
+                            .transition(.scale.combined(with: .opacity))
+                    }
                 }
 
                 HStack(spacing: 6) {
@@ -511,6 +558,7 @@ private struct CompactProxyNodeCard: View {
                 )
         )
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .animation(.easeOut(duration: 0.16), value: isSelected)
         .onHover { hovering in
             isHovered = hovering
         }

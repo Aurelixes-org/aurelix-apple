@@ -15,7 +15,7 @@ struct PeerCodeSignatureVerifier {
         self.requirement = (status == errSecSuccess) ? req : nil
     }
 
-    func verifyPeer(fileDescriptor fd: Int32) -> Result<Void, HelperVerificationError> {
+    func verifyPeer(fileDescriptor fd: Int32) -> Result<pid_t, HelperVerificationError> {
         var token = audit_token_t()
         var tokenSize = socklen_t(MemoryLayout<audit_token_t>.size)
         let rc = getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &tokenSize)
@@ -43,7 +43,10 @@ struct PeerCodeSignatureVerifier {
             return .failure(.codeSignatureRejected(validityStatus))
         }
 
-        return .success(())
+        var peerPID: pid_t = 0
+        var pidSize = socklen_t(MemoryLayout<pid_t>.size)
+        _ = getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peerPID, &pidSize)
+        return .success(peerPID)
     }
 
     /// Requires `identifier "link.aurelixes.macos"`, and when the helper itself

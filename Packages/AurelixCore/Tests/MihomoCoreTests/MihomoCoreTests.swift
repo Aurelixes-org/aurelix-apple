@@ -340,14 +340,14 @@ final class MihomoCoreTests: XCTestCase {
             from: source,
             options: MihomoRuntimeOptions(
                 mixedPort: 7890,
-                socketPath: "/var/run/aurelix-mihomo.sock",
+                socketPath: "/var/run/aurelix-core.sock",
                 tunEnabled: false,
                 includeTunConfig: true
             )
         )
         XCTAssertTrue(runtime.contains("tun:\n  enable: false\n  stack: system"))
         XCTAssertTrue(runtime.contains("dns-hijack:"))
-        XCTAssertTrue(runtime.contains("external-controller-unix: \"/var/run/aurelix-mihomo.sock\""))
+        XCTAssertTrue(runtime.contains("external-controller-unix: \"/var/run/aurelix-core.sock\""))
     }
 }
 

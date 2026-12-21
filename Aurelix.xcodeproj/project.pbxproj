@@ -29,6 +29,10 @@
 		B10000020000000000000001 /* HelperDaemonServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000020000000000000001 /* HelperDaemonServer.swift */; };
 		B10000030000000000000001 /* PeerCodeSignatureVerifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000030000000000000001 /* PeerCodeSignatureVerifier.swift */; };
 		B10000040000000000000001 /* AurelixShared in Frameworks */ = {isa = PBXBuildFile; productRef = A60000010000000000000001 /* AurelixShared */; };
+		C10000010000000000000001 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000010000000000000001 /* main.swift */; };
+		C10000020000000000000001 /* AurelixShared in Frameworks */ = {isa = PBXBuildFile; productRef = A60000010000000000000001 /* AurelixShared */; };
+		C10000030000000000000001 /* SystemProxyCore in Frameworks */ = {isa = PBXBuildFile; productRef = A60000030000000000000001 /* SystemProxyCore */; };
+		C10000040000000000000001 /* MihomoCore in Frameworks */ = {isa = PBXBuildFile; productRef = A60000020000000000000001 /* MihomoCore */; };
 		A10000040000000000000001 /* AurelixShared in Frameworks */ = {isa = PBXBuildFile; productRef = A60000010000000000000001 /* AurelixShared */; };
 		A10000050000000000000001 /* MihomoCore in Frameworks */ = {isa = PBXBuildFile; productRef = A60000020000000000000001 /* MihomoCore */; };
 		A10000060000000000000001 /* SystemProxyCore in Frameworks */ = {isa = PBXBuildFile; productRef = A60000030000000000000001 /* SystemProxyCore */; };
@@ -58,6 +62,8 @@
 		B20000030000000000000001 /* PeerCodeSignatureVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeerCodeSignatureVerifier.swift; sourceTree = "<group>"; };
 		B20000040000000000000001 /* link.aurelixes.macos.helper.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = link.aurelixes.macos.helper.plist; sourceTree = "<group>"; };
 		B20000050000000000000001 /* link.aurelixes.macos.helper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = link.aurelixes.macos.helper; sourceTree = BUILT_PRODUCTS_DIR; };
+		C20000010000000000000001 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		C20000020000000000000001 /* aurelix-watchdog */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "aurelix-watchdog"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000040000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000050000000000000001 /* Aurelix.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Aurelix.entitlements; sourceTree = "<group>"; };
 		A20000060000000000000001 /* Aurelix.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Aurelix.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -86,6 +92,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C30000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10000020000000000000001 /* AurelixShared in Frameworks */,
+				C10000030000000000000001 /* SystemProxyCore in Frameworks */,
+				C10000040000000000000001 /* MihomoCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -94,6 +110,7 @@
 			children = (
 				A40000020000000000000001 /* App */,
 				B40000010000000000000001 /* Helper */,
+				C40000010000000000000001 /* Watchdog */,
 				A40000050000000000000001 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -176,6 +193,7 @@
 			children = (
 				A20000060000000000000001 /* Aurelix.app */,
 				B20000050000000000000001 /* link.aurelixes.macos.helper */,
+				C20000020000000000000001 /* aurelix-watchdog */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -215,6 +233,22 @@
 			path = Support;
 			sourceTree = "<group>";
 		};
+		C40000010000000000000001 /* Watchdog */ = {
+			isa = PBXGroup;
+			children = (
+				C40000020000000000000001 /* Sources */,
+			);
+			path = Watchdog;
+			sourceTree = "<group>";
+		};
+		C40000020000000000000001 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				C20000010000000000000001 /* main.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -227,11 +261,13 @@
 				A30000030000000000000001 /* Resources */,
 				A30000040000000000000001 /* Embed Mihomo Helper Binary */,
 				A30000050000000000000001 /* Embed Privileged TUN Helper Daemon */,
+				A30000060000000000000001 /* Embed Proxy Watchdog Binary */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				B50000020000000000000001 /* PBXTargetDependency */,
+				C50000020000000000000001 /* PBXTargetDependency */,
 			);
 			name = Aurelix;
 			packageProductDependencies = (
@@ -266,6 +302,27 @@
 			productReference = B20000050000000000000001 /* link.aurelixes.macos.helper */;
 			productType = "com.apple.product-type.tool";
 		};
+		C50000010000000000000001 /* AurelixWatchdog */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C80000010000000000000001 /* Build configuration list for PBXNativeTarget "AurelixWatchdog" */;
+			buildPhases = (
+				C30000020000000000000001 /* Sources */,
+				C30000010000000000000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AurelixWatchdog;
+			packageProductDependencies = (
+				A60000010000000000000001 /* AurelixShared */,
+				A60000030000000000000001 /* SystemProxyCore */,
+				A60000020000000000000001 /* MihomoCore */,
+			);
+			productName = "aurelix-watchdog";
+			productReference = C20000020000000000000001 /* aurelix-watchdog */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXContainerItemProxy section */
@@ -276,6 +333,13 @@
 			remoteGlobalIDString = B50000010000000000000001;
 			remoteInfo = AurelixHelper;
 		};
+		C50000030000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A70000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C50000010000000000000001;
+			remoteInfo = AurelixWatchdog;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXTargetDependency section */
@@ -283,6 +347,11 @@
 			isa = PBXTargetDependency;
 			target = B50000010000000000000001 /* AurelixHelper */;
 			targetProxy = B50000030000000000000001 /* PBXContainerItemProxy */;
+		};
+		C50000020000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C50000010000000000000001 /* AurelixWatchdog */;
+			targetProxy = C50000030000000000000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -313,6 +382,7 @@
 			targets = (
 				A50000010000000000000001 /* Aurelix */,
 				B50000010000000000000001 /* AurelixHelper */,
+				C50000010000000000000001 /* AurelixWatchdog */,
 			);
 		};
 /* End PBXProject section */
@@ -361,6 +431,21 @@
 			shellPath = /bin/bash;
 			shellScript = "set -euo pipefail\nHELPER_BIN=\"${BUILT_PRODUCTS_DIR}/link.aurelixes.macos.helper\"\nHELPER_PLIST=\"${SRCROOT}/Helper/Support/link.aurelixes.macos.helper.plist\"\nDEST_DIR=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchDaemons\"\nmkdir -p \"${DEST_DIR}\"\ncp -f \"${HELPER_PLIST}\" \"${DEST_DIR}/link.aurelixes.macos.helper.plist\"\nif [[ -x \"${HELPER_BIN}\" ]]; then\n  cp -f \"${HELPER_BIN}\" \"${DEST_DIR}/link.aurelixes.macos.helper\"\n  chmod 755 \"${DEST_DIR}/link.aurelixes.macos.helper\"\n  SIGN_ID=\"${EXPANDED_CODE_SIGN_IDENTITY:-}\"\n  if [[ -z \"${SIGN_ID}\" || \"${SIGN_ID}\" == \"-\" ]]; then\n    /usr/bin/codesign --force --sign - --timestamp=none \"${DEST_DIR}/link.aurelixes.macos.helper\"\n  else\n    /usr/bin/codesign --force --sign \"${SIGN_ID}\" --options runtime --timestamp \"${DEST_DIR}/link.aurelixes.macos.helper\"\n  fi\nfi\n";
 		};
+		A30000060000000000000001 /* Embed Proxy Watchdog Binary */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Embed Proxy Watchdog Binary";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "set -euo pipefail\nWATCHDOG_BIN=\"${BUILT_PRODUCTS_DIR}/aurelix-watchdog\"\nDEST_DIR=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Helpers\"\nDEST=\"${DEST_DIR}/aurelix-watchdog\"\nif [[ -x \"${WATCHDOG_BIN}\" ]]; then\n  mkdir -p \"${DEST_DIR}\"\n  cp -f \"${WATCHDOG_BIN}\" \"${DEST}\"\n  chmod 755 \"${DEST}\"\n  SIGN_ID=\"${EXPANDED_CODE_SIGN_IDENTITY:-}\"\n  if [[ -z \"${SIGN_ID}\" || \"${SIGN_ID}\" == \"-\" ]]; then\n    /usr/bin/codesign --force --sign - --timestamp=none \"${DEST}\"\n  else\n    /usr/bin/codesign --force --sign \"${SIGN_ID}\" --options runtime --timestamp \"${DEST}\"\n  fi\n  echo \"Embedded & signed aurelix-watchdog binary at ${DEST}\"\nfi\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -391,6 +476,14 @@
 				B10000010000000000000001 /* main.swift in Sources */,
 				B10000020000000000000001 /* HelperDaemonServer.swift in Sources */,
 				B10000030000000000000001 /* PeerCodeSignatureVerifier.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C30000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10000010000000000000001 /* main.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -509,6 +602,35 @@
 			};
 			name = Release;
 		};
+		C90000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = link.aurelixes.macos.watchdog;
+				PRODUCT_NAME = "aurelix-watchdog";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		C90000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = "arm64 x86_64";
+				CODE_SIGN_IDENTITY = "-";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = link.aurelixes.macos.watchdog;
+				PRODUCT_NAME = "aurelix-watchdog";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -535,6 +657,15 @@
 			buildConfigurations = (
 				B90000010000000000000001 /* Debug */,
 				B90000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C80000010000000000000001 /* Build configuration list for PBXNativeTarget "AurelixWatchdog" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C90000010000000000000001 /* Debug */,
+				C90000020000000000000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

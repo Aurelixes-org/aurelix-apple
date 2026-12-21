@@ -192,6 +192,7 @@ public final class AppStore: ObservableObject {
             logStore.startStreaming(using: userMihomoClient, level: logLevel)
             await proxyStore.applySavedSelections(using: userMihomoClient)
             try? await proxyStore.refresh(using: userMihomoClient)
+            await proxyStore.ensureGlobalGroupUsesProxy(using: userMihomoClient)
         } catch {
             lifecycleState = .failed(error.localizedDescription)
             lastErrorNotice = AppNoticeMapper.map(error)
@@ -272,6 +273,7 @@ public final class AppStore: ObservableObject {
             logStore.startStreaming(using: privilegedMihomoClient, level: logLevel)
             await proxyStore.applySavedSelections(using: privilegedMihomoClient)
             try? await proxyStore.refresh(using: privilegedMihomoClient)
+            await proxyStore.ensureGlobalGroupUsesProxy(using: privilegedMihomoClient)
             return true
         } catch {
             tunModeEnabled = false
@@ -349,6 +351,9 @@ public final class AppStore: ObservableObject {
         guard lifecycleState.isRunning else { return }
         do {
             try await activeMihomoClient.patchConfigs(MihomoConfigPatch(mode: mode))
+            if mode == .global {
+                await proxyStore.ensureGlobalGroupUsesProxy(using: activeMihomoClient)
+            }
             logStore.append(level: "info", message: "Switched routing mode to \(mode.displayName).")
         } catch {
             lastErrorNotice = AppNoticeMapper.map(error)
@@ -406,6 +411,7 @@ public final class AppStore: ObservableObject {
                     logStore.startStreaming(using: client, level: logLevel)
                     await proxyStore.applySavedSelections(using: client)
                     try await proxyStore.refresh(using: client)
+                    await proxyStore.ensureGlobalGroupUsesProxy(using: client)
                     logStore.append(level: "info", message: "Hot-reloaded profile '\(profile.name)'.")
                 } catch {
                     // Never leave lifecycleState stuck in .reloading.
@@ -673,6 +679,7 @@ public final class AppStore: ObservableObject {
             logStore.startStreaming(using: privilegedMihomoClient, level: logLevel)
             await proxyStore.applySavedSelections(using: privilegedMihomoClient)
             try? await proxyStore.refresh(using: privilegedMihomoClient)
+            await proxyStore.ensureGlobalGroupUsesProxy(using: privilegedMihomoClient)
         }
     }
 

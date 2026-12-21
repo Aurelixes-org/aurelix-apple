@@ -26,7 +26,7 @@ Resets local Aurelix for macOS state to simulate a fresh first-time launch:
   - Quits Aurelix and stops lingering user-mode Mihomo processes
   - Clears UserDefaults (link.aurelixes.macos)
   - Deletes Keychain auth tokens (service: link.aurelixes.macos)
-  - Removes ~/Library/Application Support/Aurelix and /tmp/aurelix-mihomo-*.sock
+  - Removes ~/Library/Application Support/Aurelix and /tmp/aurelix-core-*.sock
 
 Options:
   --with-helper  Also stop root Mihomo / helper daemon sockets via sudo.
@@ -51,7 +51,7 @@ pkill -u "${USER}" -f 'Contents/Helpers/(aurelix-core|mihomo)' >/dev/null 2>&1 |
 if [[ "${WITH_HELPER}" -eq 1 ]]; then
   echo "[reset-first-launch] Stopping privileged helper Mihomo and cleaning /var/run sockets (sudo)..."
   sudo pkill -f 'Contents/Helpers/(aurelix-core|mihomo)' >/dev/null 2>&1 || true
-  sudo rm -f /var/run/aurelix-mihomo.sock /var/run/aurelix-helper.sock
+  sudo rm -f /var/run/aurelix-core.sock /var/run/aurelix-mihomo.sock /var/run/aurelix-helper.sock
 fi
 
 echo "[reset-first-launch] Clearing UserDefaults (${BUNDLE_ID})..."
@@ -66,7 +66,7 @@ echo "[reset-first-launch] Removed ${DELETED_KEYCHAIN} Keychain item(s)."
 
 echo "[reset-first-launch] Removing ${APP_SUPPORT_DIR} and temporary sockets..."
 rm -rf "${APP_SUPPORT_DIR}"
-rm -f /tmp/aurelix-mihomo-*.sock
+rm -f /tmp/aurelix-core-*.sock /tmp/aurelix-mihomo-*.sock
 
 # Flush DNS cache so any previous TUN Fake-IP entries do not linger.
 /usr/bin/dscacheutil -flushcache >/dev/null 2>&1 || true

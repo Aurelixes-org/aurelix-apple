@@ -220,106 +220,81 @@ private struct MenuBarContentView: View {
     private var authenticatedMenuContent: some View {
         Text("Aurelix • \(localizedStatus)")
 
-        if let plan = accountStore.accountSummary?.primaryMembership {
-            let name = (!i18n.isChinese && !(plan.planNameEn?.isEmpty ?? true))
-                ? (plan.planNameEn ?? plan.planName)
-                : plan.planName
-            Text("\(i18n.text(.menuPlanPrefix)): \(name)")
-        }
-
         Divider()
 
-        Button {
-            Task { await appStore.setSystemProxyEnabled(!appStore.systemProxyEnabled) }
-        } label: {
-            if appStore.systemProxyEnabled {
-                Label(i18n.text(.menuSystemProxyActive), systemImage: "checkmark")
-            } else {
-                Text(i18n.text(.menuEnableSystemProxy))
+        Toggle(i18n.text(.menuSystemProxy), isOn: Binding(
+            get: { appStore.systemProxyEnabled },
+            set: { enabled in
+                Task { await appStore.setSystemProxyEnabled(enabled) }
             }
-        }
+        ))
 
-        Button {
-            Task { await appStore.setTunModeEnabled(!appStore.tunModeEnabled) }
-        } label: {
-            if appStore.tunModeEnabled {
-                Label(i18n.text(.menuTunActive), systemImage: "checkmark")
-            } else if appStore.tunHelperInstalled {
-                Text(i18n.text(.menuEnableTun))
-            } else {
-                Text(i18n.text(.menuTunInstallHint))
+        Toggle(i18n.text(.menuEnhancedMode), isOn: Binding(
+            get: { appStore.tunModeEnabled },
+            set: { enabled in
+                Task { await appStore.setTunModeEnabled(enabled) }
             }
-        }
+        ))
         .disabled(!appStore.tunHelperInstalled && !appStore.tunModeEnabled)
 
         Menu(i18n.format(.menuRoutingModeFormat, localizedProxyMode(appStore.proxyMode))) {
-            ForEach(ProxyMode.allCases) { mode in
-                Button {
-                    Task { await appStore.setProxyMode(mode) }
-                } label: {
-                    if appStore.proxyMode == mode {
-                        Label(localizedProxyMode(mode), systemImage: "checkmark")
-                    } else {
-                        Text(localizedProxyMode(mode))
-                    }
+            Picker("", selection: Binding(
+                get: { appStore.proxyMode },
+                set: { newMode in
+                    Task { await appStore.setProxyMode(newMode) }
+                }
+            )) {
+                ForEach(ProxyMode.allCases) { mode in
+                    Text(localizedProxyMode(mode)).tag(mode)
                 }
             }
-        }
-
-        Divider()
-
-        // Active Membership / Plan sync
-        let activeMemberships = (accountStore.accountSummary?.memberships ?? []).filter(\.isActive)
-        if !activeMemberships.isEmpty {
-            Menu(i18n.text(.menuPlanPrefix)) {
-                ForEach(activeMemberships) { plan in
-                    let name = (!i18n.isChinese && !(plan.planNameEn?.isEmpty ?? true))
-                        ? (plan.planNameEn ?? plan.planName)
-                        : plan.planName
-                    Button(name) {
-                        Task { await accountStore.syncMembershipSubscription(plan) }
-                    }
-                }
-            }
-        } else {
-            Button(i18n.text(.menuSyncSubscription)) {
-                Task { await accountStore.syncPrimaryMembershipSubscription() }
-            }
+            .pickerStyle(.inline)
+            .labelsHidden()
         }
 
         // Favorite Nodes (or primary group quick switch, available even before connecting)
         if !proxyStore.favoriteNodes.isEmpty {
-                Menu(i18n.text(.menuFavoriteNodes)) {
+            Divider()
+
+            let activeFavID = proxyStore.favoriteNodes.first { fav in
+                proxyStore.groups.first(where: { $0.name == fav.groupName })?.now == fav.proxyName
+            }?.id ?? ""
+
+            Menu(i18n.text(.menuFavoriteNodes)) {
+                Picker("", selection: Binding(
+                    get: { activeFavID },
+                    set: { selectedID in
+                        guard let fav = proxyStore.favoriteNodes.first(where: { $0.id == selectedID }) else { return }
+                        Task { await appStore.selectProxy(fav.proxyName, in: fav.groupName) }
+                    }
+                )) {
                     ForEach(proxyStore.favoriteNodes) { fav in
-                        let current = proxyStore.groups.first(where: { $0.name == fav.groupName })?.now
                         let displayFav = ProxyRegionFlag.displayName(for: fav.proxyName)
-                        Button {
-                            Task { await appStore.selectProxy(fav.proxyName, in: fav.groupName) }
-                        } label: {
-                            if current == fav.proxyName {
-                                Label("\(displayFav) (\(fav.groupName))", systemImage: "checkmark")
-                            } else {
-                                Text("\(displayFav) (\(fav.groupName))")
-                            }
-                        }
+                        Text("\(displayFav) (\(fav.groupName))").tag(fav.id)
                     }
                 }
-            } else if let primaryGroup = proxyStore.groups.first, let nodes = primaryGroup.all, !nodes.isEmpty {
-                Menu(i18n.format(.menuQuickNodeFormat, primaryGroup.name)) {
-                    ForEach(nodes.prefix(15), id: \.self) { nodeName in
-                        let displayNode = ProxyRegionFlag.displayName(for: nodeName)
-                        Button {
-                            Task { await appStore.selectProxy(nodeName, in: primaryGroup.name) }
-                        } label: {
-                            if primaryGroup.now == nodeName {
-                                Label(displayNode, systemImage: "checkmark")
-                            } else {
-                                Text(displayNode)
-                            }
-                        }
-                    }
-                }
+                .pickerStyle(.inline)
+                .labelsHidden()
             }
+        } else if let primaryGroup = proxyStore.groups.first, let nodes = primaryGroup.all, !nodes.isEmpty {
+            Divider()
+
+            Menu(i18n.format(.menuQuickNodeFormat, primaryGroup.name)) {
+                Picker("", selection: Binding(
+                    get: { primaryGroup.now ?? "" },
+                    set: { selectedNode in
+                        guard !selectedNode.isEmpty else { return }
+                        Task { await appStore.selectProxy(selectedNode, in: primaryGroup.name) }
+                    }
+                )) {
+                    ForEach(nodes.prefix(15), id: \.self) { nodeName in
+                        Text(ProxyRegionFlag.displayName(for: nodeName)).tag(nodeName)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+        }
 
         Divider()
 

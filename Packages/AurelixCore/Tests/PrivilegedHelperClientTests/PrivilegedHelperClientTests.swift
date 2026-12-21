@@ -59,12 +59,12 @@ final class PrivilegedHelperClientTests: XCTestCase {
             binaryPath: "/Applications/Aurelix.app/Contents/Helpers/aurelix-core",
             configPath: "/tmp/config.runtime.yaml",
             workingDirectory: "/tmp",
-            mihomoSocketPath: "/var/run/aurelix-mihomo.sock"
+            mihomoSocketPath: "/var/run/aurelix-core.sock"
         )
         XCTAssertTrue(startResp.ok)
         XCTAssertTrue(startResp.mihomoRunning)
         XCTAssertEqual(startResp.mihomoPid, 4242)
-        XCTAssertEqual(startResp.mihomoSocketPath, "/var/run/aurelix-mihomo.sock")
+        XCTAssertEqual(startResp.mihomoSocketPath, "/var/run/aurelix-core.sock")
 
         await serverTask.value
     }

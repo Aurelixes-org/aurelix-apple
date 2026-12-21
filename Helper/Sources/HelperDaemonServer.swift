@@ -13,6 +13,7 @@ final class HelperDaemonServer {
     private var serverFD: Int32 = -1
     private var runningProcess: Process?
     private var activeMihomoSocketPath: String?
+    private var clientExitMonitor: DispatchSourceProcess?
     private let stateLock = NSLock()
 
     init(socketPath: String = AppPaths.default.helperSocketPath) {
@@ -84,12 +85,13 @@ final class HelperDaemonServer {
     private func handleClient(fd: Int32) {
         defer { close(fd) }
 
+        let peerPID: pid_t
         switch verifier.verifyPeer(fileDescriptor: fd) {
         case .failure(let error):
             sendResponse(HelperIPCResponse(ok: false, errorMessage: error.localizedDescription), to: fd)
             return
-        case .success:
-            break
+        case .success(let pid):
+            peerPID = pid
         }
 
         guard let requestData = readLine(from: fd, maxBytes: 65536) else {
@@ -105,11 +107,11 @@ final class HelperDaemonServer {
             return
         }
 
-        let response = dispatch(request)
+        let response = dispatch(request, clientPID: peerPID)
         sendResponse(response, to: fd)
     }
 
-    private func dispatch(_ request: HelperIPCRequest) -> HelperIPCResponse {
+    private func dispatch(_ request: HelperIPCRequest, clientPID: pid_t) -> HelperIPCResponse {
         switch request.command {
         case .ping, .status:
             return currentStatusResponse(ok: true)
@@ -125,7 +127,8 @@ final class HelperDaemonServer {
                 binaryPath: binaryPath,
                 configPath: configPath,
                 workingDirectory: workingDirectory,
-                mihomoSocketPath: targetSocket
+                mihomoSocketPath: targetSocket,
+                clientPID: clientPID
             )
 
         case .stopMihomo:
@@ -138,7 +141,8 @@ final class HelperDaemonServer {
         binaryPath: String,
         configPath: String,
         workingDirectory: String,
-        mihomoSocketPath: String
+        mihomoSocketPath: String,
+        clientPID: pid_t
     ) -> HelperIPCResponse {
         // Strict path validation to prevent arbitrary binary execution by root.
         let standardizedBinary = URL(fileURLWithPath: binaryPath).standardizedFileURL.path
@@ -263,16 +267,50 @@ final class HelperDaemonServer {
             )
         }
 
+        installClientExitMonitor(for: clientPID)
         return currentStatusResponse(ok: true)
+    }
+
+    /// Watches the calling Aurelix app PID via kernel EVFILT_PROC (NOTE_EXIT) so if the
+    /// main app crashes or is SIGKILL'd while TUN is active, the root Mihomo process is
+    /// automatically terminated and `utun` / routes are released.
+    private func installClientExitMonitor(for clientPID: pid_t) {
+        guard clientPID > 1 else { return }
+
+        let source = DispatchSource.makeProcessSource(
+            identifier: clientPID,
+            eventMask: .exit,
+            queue: .global(qos: .utility)
+        )
+        source.setEventHandler { [weak self] in
+            self?.stopMihomoInternal()
+        }
+
+        stateLock.lock()
+        let previous = clientExitMonitor
+        clientExitMonitor = source
+        stateLock.unlock()
+
+        previous?.cancel()
+        source.resume()
+
+        // Guard against race where client exited before the monitor was resumed.
+        if kill(clientPID, 0) == -1 && errno == ESRCH {
+            stopMihomoInternal()
+        }
     }
 
     private func stopMihomoInternal() {
         stateLock.lock()
         let proc = runningProcess
         let sock = activeMihomoSocketPath
+        let monitor = clientExitMonitor
         runningProcess = nil
         activeMihomoSocketPath = nil
+        clientExitMonitor = nil
         stateLock.unlock()
+
+        monitor?.cancel()
 
         if let proc, proc.isRunning {
             proc.terminate()

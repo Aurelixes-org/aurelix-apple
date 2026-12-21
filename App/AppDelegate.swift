@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SystemProxyManager.restoreTunDNSSynchronouslyIfNeeded(paths: .default)
         PrivilegedHelperClient.stopMihomoSynchronously(socketPath: AppPaths.default.helperSocketPath)
         MihomoProcessManager.terminateOrphanSynchronously(paths: .default)
+        ProxyWatchdogController.shared.disarm()
     }
 }
 
