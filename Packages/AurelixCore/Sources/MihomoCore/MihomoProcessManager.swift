@@ -295,6 +295,7 @@ public actor MihomoProcessManager {
         let ret = proc_pidpath(pid, &buffer, UInt32(buffer.count))
         guard ret > 0 else { return false }
         let path = String(decoding: buffer.prefix(Int(ret)), as: UTF8.self)
-        return URL(fileURLWithPath: path).lastPathComponent.lowercased().contains("mihomo")
+        let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
+        return name.contains("aurelix-core") || name.contains("mihomo")
     }
 }

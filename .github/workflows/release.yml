@@ -1,0 +1,311 @@
+name: Release macOS (Universal)
+
+on:
+  push:
+    branches:
+      - release
+    paths:
+      - "version.json"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version override without leading v (defaults to version.json version)"
+        required: false
+        type: string
+      build:
+        description: "Optional numeric build number override (defaults to version.json build)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  check-version:
+    runs-on: ubuntu-22.04
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      version: ${{ steps.check.outputs.version }}
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Check whether version.json version changed
+        id: check
+        shell: bash
+        run: |
+          CURR_VERSION=$(node -p 'JSON.parse(require("fs").readFileSync("version.json", "utf8")).version')
+          CURR_BUILD=$(node -p 'String(JSON.parse(require("fs").readFileSync("version.json", "utf8")).build)')
+
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TARGET_VERSION="${{ inputs.version }}"
+            TARGET_BUILD="${{ inputs.build }}"
+            if [[ -z "$TARGET_VERSION" ]]; then
+              TARGET_VERSION="$CURR_VERSION"
+            fi
+            if [[ -z "$TARGET_BUILD" ]]; then
+              TARGET_BUILD="$CURR_BUILD"
+            fi
+            echo "Manual dispatch triggered for version $TARGET_VERSION (build $TARGET_BUILD)"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "version=$TARGET_VERSION" >> "$GITHUB_OUTPUT"
+            echo "build=$TARGET_BUILD" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BEFORE="${{ github.event.before }}"
+          if [[ -z "$BEFORE" || "$BEFORE" == "0000000000000000000000000000000000000000" ]]; then
+            echo "Initial push to release branch; triggering release for version $CURR_VERSION (build $CURR_BUILD)"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "version=$CURR_VERSION" >> "$GITHUB_OUTPUT"
+            echo "build=$CURR_BUILD" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          PREV_JSON=$(git show "${BEFORE}:version.json" 2>/dev/null || true)
+          if [[ -z "$PREV_JSON" ]]; then
+            echo "Previous version.json unavailable; triggering release for version $CURR_VERSION (build $CURR_BUILD)"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "version=$CURR_VERSION" >> "$GITHUB_OUTPUT"
+            echo "build=$CURR_BUILD" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          PREV_VERSION=$(printf '%s' "$PREV_JSON" | node -e 'const d = require("fs").readFileSync(0, "utf8"); console.log(JSON.parse(d).version || "");')
+          echo "Previous version.json version: $PREV_VERSION"
+          echo "Current version.json version:  $CURR_VERSION (build $CURR_BUILD)"
+
+          if [[ "$CURR_VERSION" != "$PREV_VERSION" ]]; then
+            echo "Version changed ($PREV_VERSION -> $CURR_VERSION); proceeding with release."
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "version=$CURR_VERSION" >> "$GITHUB_OUTPUT"
+            echo "build=$CURR_BUILD" >> "$GITHUB_OUTPUT"
+          else
+            echo "version.json version unchanged ($CURR_VERSION); skipping release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "version=$CURR_VERSION" >> "$GITHUB_OUTPUT"
+            echo "build=$CURR_BUILD" >> "$GITHUB_OUTPUT"
+          fi
+
+  verify:
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: Packages/AurelixCore/.build
+          key: spm-verify-${{ runner.os }}-${{ hashFiles('Packages/AurelixCore/Package.swift', 'Packages/AurelixCore/Package.resolved') }}
+          restore-keys: |
+            spm-verify-${{ runner.os }}-
+
+      - name: Validate Contracts SSOT artifacts
+        run: |
+          if [[ -d "../aurelix/packages/contracts" ]]; then
+            ./Scripts/sync-contracts.sh --check --source ../aurelix/packages/contracts
+          else
+            node -e '
+              const fs = require("fs");
+              for (const f of ["Contracts/manifest.json", "Contracts/client-schemas.json"]) {
+                JSON.parse(fs.readFileSync(f, "utf8"));
+              }
+              console.log("Contracts JSON artifacts validated (sibling Control repo absent in CI).");
+            '
+          fi
+
+      - name: Run R2 publisher self-tests
+        run: node Scripts/publish-release-r2.mjs --self-test
+
+      - name: Run Swift core unit tests
+        run: swift test --package-path Packages/AurelixCore
+
+  build:
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Sync version.json into Xcode project
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const version = process.argv[1];
+            const build = process.argv[2];
+            const pbx = fs.readFileSync("Aurelix.xcodeproj/project.pbxproj", "utf8")
+              .replace(/MARKETING_VERSION = [^;]+;/g, `MARKETING_VERSION = ${version};`)
+              .replace(/CURRENT_PROJECT_VERSION = [^;]+;/g, `CURRENT_PROJECT_VERSION = ${build};`);
+            fs.writeFileSync("Aurelix.xcodeproj/project.pbxproj", pbx);
+          ' "${{ needs.check-version.outputs.version }}" "${{ needs.check-version.outputs.build }}"
+
+      - name: Cache Xcode SwiftPM dependencies (Sparkle)
+        uses: actions/cache@v4
+        with:
+          path: .ci-source-packages
+          key: xcode-spm-${{ runner.os }}-${{ hashFiles('Aurelix.xcodeproj/project.pbxproj', 'Packages/AurelixCore/Package.swift') }}
+          restore-keys: |
+            xcode-spm-${{ runner.os }}-
+
+      - name: Cache Mihomo v1.19.35 Universal Binary
+        uses: actions/cache@v4
+        with:
+          path: App/Resources/Binaries/mihomo
+          key: aurelix-core-mihomo-v1.19.35-universal
+
+      - name: Cache Official Geodata (GeoSite.dat & GeoIP.dat)
+        uses: actions/cache@v4
+        with:
+          path: App/Resources/Geodata
+          key: aurelix-geodata-${{ hashFiles('Scripts/fetch-geodata.sh') }}
+
+      - name: Ensure Mihomo Universal Binary and Geodata are present
+        shell: bash
+        run: |
+          if [[ ! -x "App/Resources/Binaries/mihomo" ]]; then
+            ./Scripts/fetch-mihomo.sh
+          fi
+          if [[ ! -f "App/Resources/Geodata/GeoSite.dat" || ! -f "App/Resources/Geodata/GeoIP.dat" ]]; then
+            ./Scripts/fetch-geodata.sh
+          fi
+
+      - name: Import Developer ID signing certificate & notary profile (when configured)
+        id: signing
+        shell: bash
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          if [[ -z "$APPLE_CERTIFICATE_BASE64" || -z "$APPLE_CERTIFICATE_PASSWORD" || -z "$APPLE_SIGN_IDENTITY" ]]; then
+            echo "::warning::APPLE_CERTIFICATE_BASE64 / APPLE_CERTIFICATE_PASSWORD / APPLE_SIGN_IDENTITY not configured; falling back to ad-hoc signing (unsigned distribution)."
+            echo "mode=ad-hoc" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          KEYCHAIN_PATH="${RUNNER_TEMP}/aurelix-signing.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -hex 24)"
+          CERT_PATH="${RUNNER_TEMP}/developer-id.p12"
+
+          printf '%s' "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          rm -f "$CERT_PATH"
+
+          if [[ -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" && -n "$APPLE_APP_SPECIFIC_PASSWORD" ]]; then
+            xcrun notarytool store-credentials "aurelix-notary" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+              --keychain "$KEYCHAIN_PATH"
+            echo "mode=notarized" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::APPLE_ID / APPLE_TEAM_ID / APPLE_APP_SPECIFIC_PASSWORD not configured; signing with Developer ID but skipping notarization."
+            echo "mode=signed-only" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Universal macOS DMG & Sparkle ZIP
+        shell: bash
+        env:
+          AURELIX_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          AURELIX_NOTARY_PROFILE: aurelix-notary
+          AURELIX_API_BASE_URL: ${{ vars.AURELIX_API_BASE_URL || 'https://portal.aurelixes.com' }}
+        run: |
+          MODE="${{ steps.signing.outputs.mode }}"
+          EXTRA_FLAGS=(
+            --version "${{ needs.check-version.outputs.version }}"
+            --build-number "${{ needs.check-version.outputs.build }}"
+            --output-dir ./dist
+            --source-packages-dir "${PWD}/.ci-source-packages"
+          )
+          if [[ "$MODE" == "ad-hoc" ]]; then
+            EXTRA_FLAGS+=(--ad-hoc)
+          elif [[ "$MODE" == "signed-only" ]]; then
+            EXTRA_FLAGS+=(--skip-notarize)
+          fi
+          ./Scripts/package-dmg.sh "${EXTRA_FLAGS[@]}"
+
+      - name: Collect release artifacts
+        shell: bash
+        run: |
+          mkdir -p out-artifacts
+          cp dist/*.dmg dist/*.zip dist/*.sha256 out-artifacts/
+          ls -lh out-artifacts/
+
+      - name: Clean up temporary signing keychain
+        if: always()
+        shell: bash
+        run: |
+          KEYCHAIN_PATH="${RUNNER_TEMP}/aurelix-signing.keychain-db"
+          if [[ -f "$KEYCHAIN_PATH" ]]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-universal
+          path: out-artifacts/*
+          if-no-files-found: error
+
+  publish:
+    needs: [check-version, verify, build]
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-macos-universal
+          path: release-artifacts
+
+      - name: List collected artifacts
+        run: ls -lh release-artifacts/
+
+      - name: Publish installers, appcast.xml, and prune old versions on Cloudflare R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL || 'https://releases.aurelixes.com' }}
+          R2_PREFIX: macos
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+        run: |
+          node Scripts/publish-release-r2.mjs \
+            --version "v${{ needs.check-version.outputs.version }}" \
+            --build "${{ needs.check-version.outputs.build }}" \
+            --artifacts-dir ./release-artifacts \
+            --release-notes-url "https://github.com/${{ github.repository }}/releases/tag/v${{ needs.check-version.outputs.version }}" \
+            --keep 10
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.check-version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Aurelix for macOS v${{ needs.check-version.outputs.version }}
+          generate_release_notes: true
+          files: release-artifacts/*

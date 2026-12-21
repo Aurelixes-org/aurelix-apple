@@ -18,177 +18,226 @@ public actor SystemProxyManager {
         enabled
     }
 
+    private nonisolated static func runBlocking<T: Sendable>(
+        _ work: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    continuation.resume(returning: try work())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private nonisolated static func runBlocking<T: Sendable>(
+        _ work: @escaping @Sendable () -> T
+    ) async -> T {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: work())
+            }
+        }
+    }
+
     /// Atomically persists the original system proxy snapshot BEFORE mutating any network service.
     public func enable(
         host: String = "127.0.0.1",
         port: Int,
         extraBypassDomains: [String] = []
-    ) throws {
-        try paths.ensureDirectoriesExist()
-
-        let activeServices = try backend.activeNetworkServices()
-        let existingSnapshot = Self.loadSnapshot(from: paths.proxySnapshotFile)
-        var preservedByService: [String: NetworkServiceProxyState] = [:]
-
-        if let existingSnapshot {
-            for state in existingSnapshot.services {
-                preservedByService[state.serviceName] = state
-            }
-        }
-
-        for service in activeServices where preservedByService[service] == nil {
-            let original = try backend.readProxyState(for: service)
-            preservedByService[service] = original
-        }
-
-        let snapshot = SystemProxySnapshot(
-            createdAt: existingSnapshot?.createdAt ?? Date(),
-            appliedHost: host,
-            appliedPort: port,
-            services: preservedByService.values.sorted { $0.serviceName < $1.serviceName }
-        )
-        try Self.saveSnapshotAtomically(snapshot, to: paths.proxySnapshotFile)
-
-        var bypass = SystemProxyDefaults.bypassDomains
-        for domain in extraBypassDomains where !bypass.contains(domain) {
-            bypass.append(domain)
-        }
-
-        let endpoint = ProxyEndpointConfig(enabled: true, host: host, port: port)
+    ) async throws {
+        let paths = self.paths
+        let backend = self.backend
         do {
-            for service in activeServices {
-                let targetState = NetworkServiceProxyState(
-                    serviceName: service,
-                    http: endpoint,
-                    https: endpoint,
-                    socks: endpoint,
-                    bypassDomains: bypass
+            try await Self.runBlocking {
+                try paths.ensureDirectoriesExist()
+
+                let activeServices = try backend.activeNetworkServices()
+                let existingSnapshot = Self.loadSnapshot(from: paths.proxySnapshotFile)
+                var preservedByService: [String: NetworkServiceProxyState] = [:]
+
+                if let existingSnapshot {
+                    for state in existingSnapshot.services {
+                        preservedByService[state.serviceName] = state
+                    }
+                }
+
+                for service in activeServices where preservedByService[service] == nil {
+                    let original = try backend.readProxyState(for: service)
+                    preservedByService[service] = original
+                }
+
+                let snapshot = SystemProxySnapshot(
+                    createdAt: existingSnapshot?.createdAt ?? Date(),
+                    appliedHost: host,
+                    appliedPort: port,
+                    services: preservedByService.values.sorted { $0.serviceName < $1.serviceName }
                 )
-                try backend.applyProxyState(targetState)
+                try Self.saveSnapshotAtomically(snapshot, to: paths.proxySnapshotFile)
+
+                var bypass = SystemProxyDefaults.bypassDomains
+                for domain in extraBypassDomains where !bypass.contains(domain) {
+                    bypass.append(domain)
+                }
+
+                let endpoint = ProxyEndpointConfig(enabled: true, host: host, port: port)
+                do {
+                    for service in activeServices {
+                        let targetState = NetworkServiceProxyState(
+                            serviceName: service,
+                            http: endpoint,
+                            https: endpoint,
+                            socks: endpoint,
+                            bypassDomains: bypass
+                        )
+                        try backend.applyProxyState(targetState)
+                    }
+                } catch {
+                    // Roll back immediately so partial application never leaves the user offline.
+                    Self.restoreSynchronouslyIfNeeded(paths: paths, backend: backend, onlyIfMatchingApplied: false)
+                    throw error
+                }
             }
             enabled = true
         } catch {
-            // Roll back immediately so partial application never leaves the user offline.
-            Self.restoreSynchronouslyIfNeeded(paths: paths, backend: backend, onlyIfMatchingApplied: false)
             enabled = false
             throw error
         }
     }
 
-    public func disable() throws {
+    public func disable() async throws {
         defer { enabled = false }
-        guard let snapshot = Self.loadSnapshot(from: paths.proxySnapshotFile) else {
-            return
-        }
-
-        var firstError: Error?
-        for original in snapshot.services {
-            do {
-                try backend.applyProxyState(original)
-            } catch {
-                if firstError == nil { firstError = error }
+        let paths = self.paths
+        let backend = self.backend
+        try await Self.runBlocking {
+            guard let snapshot = Self.loadSnapshot(from: paths.proxySnapshotFile) else {
+                return
             }
-        }
 
-        try? FileManager.default.removeItem(at: paths.proxySnapshotFile)
-        if let firstError {
-            throw firstError
+            var firstError: Error?
+            for original in snapshot.services {
+                do {
+                    try backend.applyProxyState(original)
+                } catch {
+                    if firstError == nil { firstError = error }
+                }
+            }
+
+            try? FileManager.default.removeItem(at: paths.proxySnapshotFile)
+            if let firstError {
+                throw firstError
+            }
         }
     }
 
     /// Startup recovery after crash / SIGKILL / power loss.
     /// Restores any snapshotted service whose active proxy or TUN DNS still points to Aurelix.
     @discardableResult
-    public func recoverStaleSnapshotIfNeeded() -> Bool {
-        let recoveredProxy = Self.restoreSynchronouslyIfNeeded(
-            paths: paths,
-            backend: backend,
-            onlyIfMatchingApplied: true
-        )
-        let recoveredDNS = Self.restoreTunDNSSynchronouslyIfNeeded(
-            paths: paths,
-            backend: backend,
-            onlyIfMatchingApplied: true
-        )
+    public func recoverStaleSnapshotIfNeeded() async -> Bool {
+        let paths = self.paths
+        let backend = self.backend
+        let recovered = await Self.runBlocking {
+            let recoveredProxy = Self.restoreSynchronouslyIfNeeded(
+                paths: paths,
+                backend: backend,
+                onlyIfMatchingApplied: true
+            )
+            let recoveredDNS = Self.restoreTunDNSSynchronouslyIfNeeded(
+                paths: paths,
+                backend: backend,
+                onlyIfMatchingApplied: true
+            )
+            return recoveredProxy || recoveredDNS
+        }
         enabled = false
-        return recoveredProxy || recoveredDNS
+        return recovered
     }
 
     // MARK: - TUN DNS Takeover & Safe Restoration
 
     /// Atomically persists the original DNS configuration BEFORE pointing active services
     /// to `198.18.0.2` so all macOS DNS queries enter `utun` and get hijacked by Mihomo Fake-IP.
-    public func enableTunDNS(dnsServers: [String] = SystemProxyDefaults.tunDNSServers) throws {
-        try paths.ensureDirectoriesExist()
+    public func enableTunDNS(dnsServers: [String] = SystemProxyDefaults.tunDNSServers) async throws {
+        let paths = self.paths
+        let backend = self.backend
+        try await Self.runBlocking {
+            try paths.ensureDirectoriesExist()
 
-        let activeServices = try backend.activeNetworkServices()
-        let existingSnapshot = Self.loadDNSSnapshot(from: paths.tunDNSSnapshotFile)
-        var preservedByService: [String: NetworkServiceDNSState] = [:]
+            let activeServices = try backend.activeNetworkServices()
+            let existingSnapshot = Self.loadDNSSnapshot(from: paths.tunDNSSnapshotFile)
+            var preservedByService: [String: NetworkServiceDNSState] = [:]
 
-        if let existingSnapshot {
-            for state in existingSnapshot.services {
-                preservedByService[state.serviceName] = state
+            if let existingSnapshot {
+                for state in existingSnapshot.services {
+                    preservedByService[state.serviceName] = state
+                }
             }
-        }
 
-        for service in activeServices where preservedByService[service] == nil {
-            let currentDNS = try backend.readDNSServers(for: service)
-            // Never snapshot our own TUN DNS address as the "original" DNS.
-            let originalDNS = (currentDNS == dnsServers) ? [] : currentDNS
-            preservedByService[service] = NetworkServiceDNSState(
-                serviceName: service,
-                dnsServers: originalDNS
+            for service in activeServices where preservedByService[service] == nil {
+                let currentDNS = try backend.readDNSServers(for: service)
+                // Never snapshot our own TUN DNS address as the "original" DNS.
+                let originalDNS = (currentDNS == dnsServers) ? [] : currentDNS
+                preservedByService[service] = NetworkServiceDNSState(
+                    serviceName: service,
+                    dnsServers: originalDNS
+                )
+            }
+
+            let snapshot = TunDNSSnapshot(
+                createdAt: existingSnapshot?.createdAt ?? Date(),
+                appliedDNSServers: dnsServers,
+                services: preservedByService.values.sorted { $0.serviceName < $1.serviceName }
             )
-        }
+            try Self.saveDNSSnapshotAtomically(snapshot, to: paths.tunDNSSnapshotFile)
 
-        let snapshot = TunDNSSnapshot(
-            createdAt: existingSnapshot?.createdAt ?? Date(),
-            appliedDNSServers: dnsServers,
-            services: preservedByService.values.sorted { $0.serviceName < $1.serviceName }
-        )
-        try Self.saveDNSSnapshotAtomically(snapshot, to: paths.tunDNSSnapshotFile)
-
-        do {
-            for service in activeServices {
-                try backend.applyDNSServers(dnsServers, for: service)
+            do {
+                for service in activeServices {
+                    try backend.applyDNSServers(dnsServers, for: service)
+                }
+            } catch {
+                Self.restoreTunDNSSynchronouslyIfNeeded(paths: paths, backend: backend, onlyIfMatchingApplied: false)
+                throw error
             }
-        } catch {
-            Self.restoreTunDNSSynchronouslyIfNeeded(paths: paths, backend: backend, onlyIfMatchingApplied: false)
-            throw error
         }
     }
 
-    public func disableTunDNS() throws {
-        var firstError: Error?
+    public func disableTunDNS() async throws {
+        let paths = self.paths
+        let backend = self.backend
+        try await Self.runBlocking {
+            var firstError: Error?
 
-        if let snapshot = Self.loadDNSSnapshot(from: paths.tunDNSSnapshotFile) {
-            for original in snapshot.services {
-                do {
-                    try backend.applyDNSServers(original.dnsServers, for: original.serviceName)
-                } catch {
-                    if firstError == nil { firstError = error }
-                }
-            }
-            try? FileManager.default.removeItem(at: paths.tunDNSSnapshotFile)
-        } else if let activeServices = try? backend.activeNetworkServices() {
-            // Fallback: even if the snapshot file is missing, clear any stale TUN DNS (198.18.0.2).
-            for service in activeServices {
-                if let current = try? backend.readDNSServers(for: service),
-                   current == SystemProxyDefaults.tunDNSServers {
+            if let snapshot = Self.loadDNSSnapshot(from: paths.tunDNSSnapshotFile) {
+                for original in snapshot.services {
                     do {
-                        try backend.applyDNSServers([], for: service)
+                        try backend.applyDNSServers(original.dnsServers, for: original.serviceName)
                     } catch {
                         if firstError == nil { firstError = error }
                     }
                 }
+                try? FileManager.default.removeItem(at: paths.tunDNSSnapshotFile)
+            } else if let activeServices = try? backend.activeNetworkServices() {
+                // Fallback: even if the snapshot file is missing, clear any stale TUN DNS (198.18.0.2).
+                for service in activeServices {
+                    if let current = try? backend.readDNSServers(for: service),
+                       current == SystemProxyDefaults.tunDNSServers {
+                        do {
+                            try backend.applyDNSServers([], for: service)
+                        } catch {
+                            if firstError == nil { firstError = error }
+                        }
+                    }
+                }
             }
-        }
 
-        // Flush macOS DNS cache so stale 198.18.x.x Fake-IP answers don't linger after leaving TUN.
-        backend.flushDNSCache()
+            // Flush macOS DNS cache so stale 198.18.x.x Fake-IP answers don't linger after leaving TUN.
+            backend.flushDNSCache()
 
-        if let firstError {
-            throw firstError
+            if let firstError {
+                throw firstError
+            }
         }
     }
 

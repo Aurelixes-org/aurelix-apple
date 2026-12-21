@@ -8,9 +8,12 @@ set -euo pipefail
 #   AURELIX_NOTARY_PROFILE       Keychain profile name created via `xcrun notarytool store-credentials`
 #
 # Optional flags:
-#   --ad-hoc                     Sign ad-hoc (local testing only, skips notarization)
-#   --skip-notarize              Sign with Developer ID but skip notarytool & stapler
-#   --output-dir <path>          Output directory (default: ./dist)
+#   --ad-hoc                          Sign ad-hoc (local/unsigned CI testing, skips notarization)
+#   --skip-notarize                   Sign with Developer ID but skip notarytool & stapler
+#   --output-dir <path>               Output directory (default: ./dist)
+#   --version <X.Y.Z>                 Override MARKETING_VERSION (defaults to version.json)
+#   --build-number <N>                Override CURRENT_PROJECT_VERSION (defaults to version.json)
+#   --source-packages-dir <path>      Optional xcodebuild -clonedSourcePackagesDirPath for CI caching
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -18,6 +21,9 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 AD_HOC=0
 SKIP_NOTARIZE=0
 OUTPUT_DIR="${ROOT_DIR}/dist"
+VERSION_OVERRIDE=""
+BUILD_NUMBER_OVERRIDE=""
+SOURCE_PACKAGES_DIR=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -34,12 +40,31 @@ while [[ $# -gt 0 ]]; do
       OUTPUT_DIR="$2"
       shift 2
       ;;
+    --version)
+      VERSION_OVERRIDE="$2"
+      shift 2
+      ;;
+    --build-number)
+      BUILD_NUMBER_OVERRIDE="$2"
+      shift 2
+      ;;
+    --source-packages-dir)
+      SOURCE_PACKAGES_DIR="$2"
+      shift 2
+      ;;
     *)
       echo "Unknown option: $1" >&2
       exit 1
       ;;
   esac
 done
+
+if [[ -z "${VERSION_OVERRIDE}" && -f "${ROOT_DIR}/version.json" ]]; then
+  VERSION_OVERRIDE="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version' "${ROOT_DIR}/version.json")"
+fi
+if [[ -z "${BUILD_NUMBER_OVERRIDE}" && -f "${ROOT_DIR}/version.json" ]]; then
+  BUILD_NUMBER_OVERRIDE="$(node -p 'String(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).build)' "${ROOT_DIR}/version.json")"
+fi
 
 MIHOMO_BIN="${ROOT_DIR}/App/Resources/Binaries/mihomo"
 if [[ ! -x "${MIHOMO_BIN}" ]]; then
@@ -69,7 +94,18 @@ rm -rf "${BUILD_DIR}" "${STAGE_DIR}"
 mkdir -p "${BUILD_DIR}" "${STAGE_DIR}"
 
 echo "[package-dmg] Building Universal Release (arm64 + x86_64) of Aurelix.app..."
-API_BASE_URL="${AURELIX_API_BASE_URL:-https://aurelixes.link}"
+API_BASE_URL="${AURELIX_API_BASE_URL:-https://portal.aurelixes.com}"
+XCODEBUILD_EXTRA_ARGS=()
+if [[ -n "${VERSION_OVERRIDE}" ]]; then
+  XCODEBUILD_EXTRA_ARGS+=("MARKETING_VERSION=${VERSION_OVERRIDE}")
+fi
+if [[ -n "${BUILD_NUMBER_OVERRIDE}" ]]; then
+  XCODEBUILD_EXTRA_ARGS+=("CURRENT_PROJECT_VERSION=${BUILD_NUMBER_OVERRIDE}")
+fi
+if [[ -n "${SOURCE_PACKAGES_DIR}" ]]; then
+  XCODEBUILD_EXTRA_ARGS+=("-clonedSourcePackagesDirPath" "${SOURCE_PACKAGES_DIR}")
+fi
+
 if [[ "${AD_HOC}" -eq 1 ]]; then
   xcodebuild \
     -project "${ROOT_DIR}/Aurelix.xcodeproj" \
@@ -81,6 +117,7 @@ if [[ "${AD_HOC}" -eq 1 ]]; then
     CONFIGURATION_BUILD_DIR="${BUILD_DIR}" \
     CODE_SIGN_IDENTITY="-" \
     CODE_SIGNING_REQUIRED=NO \
+    "${XCODEBUILD_EXTRA_ARGS[@]}" \
     build
 else
   xcodebuild \
@@ -94,6 +131,7 @@ else
     CODE_SIGN_STYLE=Manual \
     CODE_SIGN_IDENTITY="${AURELIX_SIGN_IDENTITY}" \
     OTHER_CODE_SIGN_FLAGS="--timestamp --options runtime" \
+    "${XCODEBUILD_EXTRA_ARGS[@]}" \
     build
 fi
 
@@ -106,7 +144,9 @@ fi
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${APP_PATH}/Contents/Info.plist" 2>/dev/null || echo '0.1.0')"
 DMG_NAME="Aurelix-${VERSION}-universal.dmg"
 DMG_PATH="${OUTPUT_DIR}/${DMG_NAME}"
-rm -f "${DMG_PATH}"
+ZIP_NAME="Aurelix-${VERSION}-universal.zip"
+ZIP_PATH="${OUTPUT_DIR}/${ZIP_NAME}"
+rm -f "${DMG_PATH}" "${DMG_PATH}.sha256" "${ZIP_PATH}" "${ZIP_PATH}.sha256"
 
 sign_item() {
   local target="$1"
@@ -119,8 +159,8 @@ sign_item() {
 }
 
 echo "[package-dmg] Signing embedded helpers and app bundle..."
-if [[ -f "${APP_PATH}/Contents/Helpers/mihomo" ]]; then
-  sign_item "${APP_PATH}/Contents/Helpers/mihomo"
+if [[ -f "${APP_PATH}/Contents/Helpers/aurelix-core" ]]; then
+  sign_item "${APP_PATH}/Contents/Helpers/aurelix-core"
 fi
 if [[ -f "${APP_PATH}/Contents/Library/LaunchDaemons/link.aurelixes.macos.helper" ]]; then
   sign_item "${APP_PATH}/Contents/Library/LaunchDaemons/link.aurelixes.macos.helper"
@@ -145,6 +185,20 @@ sign_item "${APP_PATH}" --entitlements "${ROOT_DIR}/App/Support/Aurelix.entitlem
 
 echo "[package-dmg] Verifying app bundle signature..."
 codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+
+echo "[package-dmg] Creating Sparkle ZIP archive at ${ZIP_PATH}..."
+ditto -c -k --sequesterRsrc --keepParent "${APP_PATH}" "${ZIP_PATH}"
+
+if [[ "${AD_HOC}" -eq 0 && "${SKIP_NOTARIZE}" -eq 0 ]]; then
+  echo "[package-dmg] Submitting Sparkle ZIP for Apple notarization..."
+  xcrun notarytool submit "${ZIP_PATH}" \
+    --keychain-profile "${AURELIX_NOTARY_PROFILE}" \
+    --wait
+  xcrun stapler staple "${APP_PATH}"
+  # Re-archive the stapled app bundle so Sparkle installs a stapled .app
+  rm -f "${ZIP_PATH}"
+  ditto -c -k --sequesterRsrc --keepParent "${APP_PATH}" "${ZIP_PATH}"
+fi
 
 echo "[package-dmg] Creating DMG at ${DMG_PATH}..."
 cp -R "${APP_PATH}" "${STAGE_DIR}/Aurelix.app"
@@ -176,5 +230,8 @@ if [[ "${SKIP_NOTARIZE}" -eq 0 ]]; then
 fi
 
 shasum -a 256 "${DMG_PATH}" > "${DMG_PATH}.sha256"
-echo "[package-dmg] Done: ${DMG_PATH}"
-cat "${DMG_PATH}.sha256"
+shasum -a 256 "${ZIP_PATH}" > "${ZIP_PATH}.sha256"
+echo "[package-dmg] Done:"
+echo "  DMG: ${DMG_PATH}"
+echo "  ZIP: ${ZIP_PATH}"
+cat "${DMG_PATH}.sha256" "${ZIP_PATH}.sha256"

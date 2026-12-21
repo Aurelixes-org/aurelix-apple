@@ -48,8 +48,8 @@ public struct AppPaths: Sendable {
         try fm.createDirectory(at: profilesDirectory, withIntermediateDirectories: true)
     }
 
-    /// Resolves the bundled Mihomo Universal Binary (`Contents/Helpers/mihomo`),
-    /// with a development fallback to `AURELIX_MIHOMO_BIN` env var.
+    /// Resolves the bundled Mihomo Universal Binary (`Contents/Helpers/aurelix-core`,
+    /// with legacy `Contents/Helpers/mihomo` and `AURELIX_MIHOMO_BIN` env var fallbacks).
     public static func resolveMihomoBinaryURL(bundle: Bundle = .main) -> URL? {
         if let envPath = ProcessInfo.processInfo.environment["AURELIX_MIHOMO_BIN"],
            !envPath.isEmpty,
@@ -57,17 +57,22 @@ public struct AppPaths: Sendable {
             return URL(fileURLWithPath: envPath)
         }
 
-        let helpersBinary = bundle.bundleURL
+        let helpersDir = bundle.bundleURL
             .appendingPathComponent("Contents", isDirectory: true)
             .appendingPathComponent("Helpers", isDirectory: true)
-            .appendingPathComponent("mihomo", isDirectory: false)
-        if FileManager.default.isExecutableFile(atPath: helpersBinary.path) {
-            return helpersBinary
+
+        for binaryName in ["aurelix-core", "mihomo"] {
+            let candidate = helpersDir.appendingPathComponent(binaryName, isDirectory: false)
+            if FileManager.default.isExecutableFile(atPath: candidate.path) {
+                return candidate
+            }
         }
 
-        if let resourceBinary = bundle.url(forResource: "mihomo", withExtension: nil),
-           FileManager.default.isExecutableFile(atPath: resourceBinary.path) {
-            return resourceBinary
+        for resourceName in ["aurelix-core", "mihomo"] {
+            if let resourceBinary = bundle.url(forResource: resourceName, withExtension: nil),
+               FileManager.default.isExecutableFile(atPath: resourceBinary.path) {
+                return resourceBinary
+            }
         }
 
         return nil

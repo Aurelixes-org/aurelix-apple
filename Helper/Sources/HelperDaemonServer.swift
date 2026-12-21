@@ -145,7 +145,8 @@ final class HelperDaemonServer {
         let standardizedConfig = URL(fileURLWithPath: configPath).standardizedFileURL.path
         let standardizedWorkDir = URL(fileURLWithPath: workingDirectory).standardizedFileURL.path
 
-        guard standardizedBinary.hasSuffix("/Contents/Helpers/mihomo"),
+        guard (standardizedBinary.hasSuffix("/Contents/Helpers/aurelix-core")
+                || standardizedBinary.hasSuffix("/Contents/Helpers/mihomo")),
               FileManager.default.isExecutableFile(atPath: standardizedBinary) else {
             return HelperIPCResponse(ok: false, errorMessage: "Invalid Mihomo helper binary path.")
         }

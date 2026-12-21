@@ -19,7 +19,8 @@ struct OverviewView: View {
 
     @State private var selectedPlanTab: PlanCardTab = .plans
     @State private var isTogglingConnection = false
-    @State private var isTogglingModeChip = false
+    @State private var isTogglingSystemProxy = false
+    @State private var isTogglingTun = false
     @State private var isRefreshingAccount = false
     @State private var syncingPlanId: String?
     @State private var syncedPlanFeedbackId: String?
@@ -256,13 +257,14 @@ struct OverviewView: View {
                         get: { appStore.systemProxyEnabled },
                         set: { enabled in
                             Task {
-                                isTogglingModeChip = true
-                                defer { isTogglingModeChip = false }
+                                isTogglingSystemProxy = true
+                                defer { isTogglingSystemProxy = false }
                                 await appStore.setSystemProxyEnabled(enabled)
                             }
                         }
                     ),
-                    disabled: isConnectionBusy || isTogglingModeChip
+                    isLoading: isTogglingSystemProxy,
+                    disabled: isConnectionBusy || isTogglingSystemProxy
                 )
 
                 heroToggleChip(
@@ -271,8 +273,8 @@ struct OverviewView: View {
                         get: { appStore.tunModeEnabled },
                         set: { enabled in
                             Task {
-                                isTogglingModeChip = true
-                                defer { isTogglingModeChip = false }
+                                isTogglingTun = true
+                                defer { isTogglingTun = false }
                                 if enabled && !appStore.tunHelperInstalled {
                                     await appStore.installHelper()
                                     guard appStore.tunHelperInstalled else { return }
@@ -281,7 +283,8 @@ struct OverviewView: View {
                             }
                         }
                     ),
-                    disabled: isConnectionBusy || isTogglingModeChip
+                    isLoading: isTogglingTun,
+                    disabled: isConnectionBusy || isTogglingTun
                 )
 
                 Spacer()
@@ -866,29 +869,40 @@ struct OverviewView: View {
     private func heroToggleChip(
         title: String,
         isOn: Binding<Bool>,
+        isLoading: Bool = false,
         disabled: Bool
     ) -> some View {
-        HStack(spacing: 8) {
+        let highlighted = isOn.wrappedValue || isLoading
+        return HStack(spacing: 10) {
             Text(title)
                 .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(isOn.wrappedValue ? AurelixTheme.ink : AurelixTheme.inkSecondary)
+                .foregroundStyle(highlighted ? AurelixTheme.ink : AurelixTheme.inkSecondary)
 
             Toggle("", isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .disabled(disabled)
+                .opacity(isLoading ? 0 : 1)
+                .allowsHitTesting(!isLoading)
+                .overlay {
+                    if isLoading {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.75)
+                    }
+                }
         }
         .padding(.horizontal, 12)
         .frame(height: 30)
         .background(
-            isOn.wrappedValue ? AurelixTheme.accent.opacity(0.12) : AurelixTheme.surfaceControl,
+            highlighted ? AurelixTheme.accent.opacity(0.12) : AurelixTheme.surfaceControl,
             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(
-                    isOn.wrappedValue ? AurelixTheme.accentText.opacity(0.35) : AurelixTheme.rule,
+                    highlighted ? AurelixTheme.accentText.opacity(0.35) : AurelixTheme.rule,
                     lineWidth: 1
                 )
         )

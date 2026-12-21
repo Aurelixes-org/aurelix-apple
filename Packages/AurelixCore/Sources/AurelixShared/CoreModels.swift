@@ -61,7 +61,7 @@ public enum AurelixError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .mihomoBinaryNotFound:
-            return "Mihomo binary not found. Run Scripts/fetch-mihomo.sh or check Contents/Helpers/mihomo."
+            return "Mihomo binary not found. Run Scripts/fetch-mihomo.sh or check Contents/Helpers/aurelix-core."
         case .invalidYAML(let reason):
             return "Invalid Mihomo YAML configuration: \(reason)"
         case .kernelStartFailed(let reason):

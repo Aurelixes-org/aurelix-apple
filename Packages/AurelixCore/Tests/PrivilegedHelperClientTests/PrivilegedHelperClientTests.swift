@@ -56,7 +56,7 @@ final class PrivilegedHelperClientTests: XCTestCase {
         XCTAssertFalse(pingResp.mihomoRunning)
 
         let startResp = try await client.startMihomo(
-            binaryPath: "/Applications/Aurelix.app/Contents/Helpers/mihomo",
+            binaryPath: "/Applications/Aurelix.app/Contents/Helpers/aurelix-core",
             configPath: "/tmp/config.runtime.yaml",
             workingDirectory: "/tmp",
             mihomoSocketPath: "/var/run/aurelix-mihomo.sock"

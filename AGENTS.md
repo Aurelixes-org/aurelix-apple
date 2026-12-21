@@ -103,8 +103,25 @@ All macOS UI views under `App/UI/` must align with the Aurelix main site's **Van
   - `docs/milestones/roadmap.md` — M1–M4 milestones and acceptance checklists.
   - `docs/requirements/control-client-api-prompt.md` — Ready-to-use specification & prompt for Control backend implementation.
 
-## 6. Verification Before Finishing Any Task
+## 6. Release & Distribution Standard
+
+- **Release Branch & Trigger Gate**:
+  - Production releases run exclusively from the `release` branch via `.github/workflows/release.yml` (plus manual `workflow_dispatch` fallback).
+  - A push to `release` triggers build & publish **only when `version.json`'s `version` field changes** compared to the previous commit (or on initial `release` branch creation). Non-version edits are automatically skipped by the `check-version` job.
+  - `version.json` (`version` + numeric `build`) is the single version source of truth; CI automatically syncs it into `Aurelix.xcodeproj/project.pbxproj` (`MARKETING_VERSION` & `CURRENT_PROJECT_VERSION`) before building.
+- **Universal macOS Build, Signing & Sparkle 2**:
+  - Builds a Universal Binary (`arm64` + `x86_64`) `Aurelix.app` embedding `Contents/Helpers/aurelix-core` (official unmodified Mihomo `v1.19.35`), `link.aurelixes.macos.helper` (`SMAppService.daemon`), and bundled `GeoSite.dat` / `GeoIP.dat`, packaged via `Scripts/package-dmg.sh` into both `Aurelix-<version>-universal.dmg` (manual installer) and `Aurelix-<version>-universal.zip` (Sparkle 2 updater archive).
+  - Developer ID certificate, Apple notarization credentials, and Sparkle EdDSA private key (`SPARKLE_PRIVATE_ED_KEY`) are injected strictly via GitHub Repository Secrets — **never** committed to Git. When signing secrets are not yet configured, CI falls back to `--ad-hoc` signing with explicit warnings.
+- **Cloudflare R2 Primary Hosting & Retention**:
+  - Installers, Sparkle archives, and `.sha256` checksums are uploaded to Cloudflare R2 under `macos/v<version>/<filename>` (`Cache-Control: public, max-age=31536000, immutable`) and exposed via `https://releases.aurelixes.com/macos/v<version>/<filename>`.
+  - `macos/appcast.xml` (`Cache-Control: no-cache, no-store, must-revalidate`) is generated and uploaded atomically with all enclosure URLs pointing directly to R2 and signed with `sparkle:edSignature` (matching `Info.plist` `SUFeedURL` & `SUPublicEDKey`).
+  - R2 automatically retains only the **latest 10 SemVer versions** under `macos/v*/` and prunes older version directories via `Scripts/publish-release-r2.mjs --keep 10`.
+  - GitHub Release `v<version>` is published in parallel on the `release` commit for release history and notes.
+- **Full Runbook**: Always follow `docs/release-runbook.md` for version bumps, secret rotation, verification, and rollback.
+
+## 7. Verification Before Finishing Any Task
 
 - Run `swift test --package-path Packages/AurelixCore` when Swift core code exists/changes.
+- Run `node Scripts/publish-release-r2.mjs --self-test` if release publishing scripts were touched.
 - Run `./Scripts/sync-contracts.sh --check` if contract files or sync scripts were touched.
 - Do not introduce undocumented workarounds or skip error handling on proxy restoration paths.

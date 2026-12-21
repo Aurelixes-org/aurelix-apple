@@ -265,7 +265,7 @@ final class MihomoCoreTests: XCTestCase {
         try fm.createDirectory(at: resourcesDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tempRoot) }
 
-        let binaryPath = helpersDir.appendingPathComponent("mihomo").path
+        let binaryPath = helpersDir.appendingPathComponent("aurelix-core").path
         let payload = Data(repeating: 0xAB, count: Int(GeoDataSeeder.minimumValidFileSize) + 64)
         try payload.write(to: resourcesDir.appendingPathComponent("GeoSite.dat"))
         try payload.write(to: resourcesDir.appendingPathComponent("GeoIP.dat"))

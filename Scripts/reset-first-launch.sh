@@ -46,11 +46,11 @@ echo "[reset-first-launch] Stopping Aurelix and lingering Mihomo processes..."
 osascript -e 'tell application "Aurelix" to quit' >/dev/null 2>&1 || true
 sleep 0.5
 pkill -x Aurelix >/dev/null 2>&1 || true
-pkill -u "${USER}" -f 'Contents/Helpers/mihomo' >/dev/null 2>&1 || true
+pkill -u "${USER}" -f 'Contents/Helpers/(aurelix-core|mihomo)' >/dev/null 2>&1 || true
 
 if [[ "${WITH_HELPER}" -eq 1 ]]; then
   echo "[reset-first-launch] Stopping privileged helper Mihomo and cleaning /var/run sockets (sudo)..."
-  sudo pkill -f 'Contents/Helpers/mihomo' >/dev/null 2>&1 || true
+  sudo pkill -f 'Contents/Helpers/(aurelix-core|mihomo)' >/dev/null 2>&1 || true
   sudo rm -f /var/run/aurelix-mihomo.sock /var/run/aurelix-helper.sock
 fi
 
