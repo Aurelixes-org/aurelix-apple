@@ -96,6 +96,7 @@ public final class AppStore: ObservableObject {
     private let helperServiceManager: HelperServiceManager
     private let systemProxyManager: SystemProxyManager
     private var activeSourceProfileURL: URL?
+    private var hasBootstrapped = false
     private var errorDismissTask: Task<Void, Never>?
     private var recoveredNoticeDismissTask: Task<Void, Never>?
     private var connectionGuardTask: Task<Void, Never>?
@@ -128,6 +129,9 @@ public final class AppStore: ObservableObject {
     }
 
     public func bootstrapOnLaunch() async {
+        guard !hasBootstrapped else { return }
+        hasBootstrapped = true
+
         let recovered = await systemProxyManager.recoverStaleSnapshotIfNeeded()
         recoveredStaleProxyOnLaunch = recovered
         if recovered {

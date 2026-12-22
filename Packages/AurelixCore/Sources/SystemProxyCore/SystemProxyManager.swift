@@ -5,6 +5,7 @@ public actor SystemProxyManager {
     private let paths: AppPaths
     private let backend: any SystemProxyBackend
     private var enabled = false
+    private var tunDNSEnabled = false
 
     public init(
         paths: AppPaths = .default,
@@ -137,25 +138,29 @@ public actor SystemProxyManager {
 
     /// Startup recovery after crash / SIGKILL / power loss.
     /// Restores any snapshotted service whose active proxy or TUN DNS still points to Aurelix.
+    /// Never touches snapshots that are actively managed by this running process.
     @discardableResult
     public func recoverStaleSnapshotIfNeeded() async -> Bool {
+        let shouldRecoverProxy = !enabled
+        let shouldRecoverDNS = !tunDNSEnabled
+        guard shouldRecoverProxy || shouldRecoverDNS else {
+            return false
+        }
         let paths = self.paths
         let backend = self.backend
-        let recovered = await Self.runBlocking {
-            let recoveredProxy = Self.restoreSynchronouslyIfNeeded(
+        return await Self.runBlocking {
+            let recoveredProxy = shouldRecoverProxy && Self.restoreSynchronouslyIfNeeded(
                 paths: paths,
                 backend: backend,
                 onlyIfMatchingApplied: true
             )
-            let recoveredDNS = Self.restoreTunDNSSynchronouslyIfNeeded(
+            let recoveredDNS = shouldRecoverDNS && Self.restoreTunDNSSynchronouslyIfNeeded(
                 paths: paths,
                 backend: backend,
                 onlyIfMatchingApplied: true
             )
             return recoveredProxy || recoveredDNS
         }
-        enabled = false
-        return recovered
     }
 
     // MARK: - TUN DNS Takeover & Safe Restoration
@@ -165,50 +170,57 @@ public actor SystemProxyManager {
     public func enableTunDNS(dnsServers: [String] = SystemProxyDefaults.tunDNSServers) async throws {
         let paths = self.paths
         let backend = self.backend
-        try await Self.runBlocking {
-            try paths.ensureDirectoriesExist()
+        do {
+            try await Self.runBlocking {
+                try paths.ensureDirectoriesExist()
 
-            let activeServices = try backend.activeNetworkServices()
-            let existingSnapshot = Self.loadDNSSnapshot(from: paths.tunDNSSnapshotFile)
-            var preservedByService: [String: NetworkServiceDNSState] = [:]
+                let activeServices = try backend.activeNetworkServices()
+                let existingSnapshot = Self.loadDNSSnapshot(from: paths.tunDNSSnapshotFile)
+                var preservedByService: [String: NetworkServiceDNSState] = [:]
 
-            if let existingSnapshot {
-                for state in existingSnapshot.services {
-                    preservedByService[state.serviceName] = state
+                if let existingSnapshot {
+                    for state in existingSnapshot.services {
+                        preservedByService[state.serviceName] = state
+                    }
                 }
-            }
 
-            for service in activeServices where preservedByService[service] == nil {
-                let currentDNS = try backend.readDNSServers(for: service)
-                // Never snapshot our own TUN DNS address as the "original" DNS.
-                let originalDNS = (currentDNS == dnsServers) ? [] : currentDNS
-                preservedByService[service] = NetworkServiceDNSState(
-                    serviceName: service,
-                    dnsServers: originalDNS
+                for service in activeServices where preservedByService[service] == nil {
+                    let currentDNS = try backend.readDNSServers(for: service)
+                    // Never snapshot our own TUN DNS address as the "original" DNS.
+                    let originalDNS = (currentDNS == dnsServers) ? [] : currentDNS
+                    preservedByService[service] = NetworkServiceDNSState(
+                        serviceName: service,
+                        dnsServers: originalDNS
+                    )
+                }
+
+                let snapshot = TunDNSSnapshot(
+                    createdAt: existingSnapshot?.createdAt ?? Date(),
+                    appliedDNSServers: dnsServers,
+                    services: preservedByService.values.sorted { $0.serviceName < $1.serviceName }
                 )
-            }
+                try Self.saveDNSSnapshotAtomically(snapshot, to: paths.tunDNSSnapshotFile)
 
-            let snapshot = TunDNSSnapshot(
-                createdAt: existingSnapshot?.createdAt ?? Date(),
-                appliedDNSServers: dnsServers,
-                services: preservedByService.values.sorted { $0.serviceName < $1.serviceName }
-            )
-            try Self.saveDNSSnapshotAtomically(snapshot, to: paths.tunDNSSnapshotFile)
-
-            do {
-                for service in activeServices {
-                    try backend.applyDNSServers(dnsServers, for: service)
+                do {
+                    for service in activeServices {
+                        try backend.applyDNSServers(dnsServers, for: service)
+                    }
+                    ProxyWatchdogController.shared.arm(paths: paths)
+                } catch {
+                    Self.restoreTunDNSSynchronouslyIfNeeded(paths: paths, backend: backend, onlyIfMatchingApplied: false)
+                    ProxyWatchdogController.shared.disarmIfIdle(paths: paths)
+                    throw error
                 }
-                ProxyWatchdogController.shared.arm(paths: paths)
-            } catch {
-                Self.restoreTunDNSSynchronouslyIfNeeded(paths: paths, backend: backend, onlyIfMatchingApplied: false)
-                ProxyWatchdogController.shared.disarmIfIdle(paths: paths)
-                throw error
             }
+            tunDNSEnabled = true
+        } catch {
+            tunDNSEnabled = false
+            throw error
         }
     }
 
     public func disableTunDNS() async throws {
+        defer { tunDNSEnabled = false }
         let paths = self.paths
         let backend = self.backend
         try await Self.runBlocking {

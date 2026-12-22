@@ -183,6 +183,38 @@ final class SystemProxyCoreTests: XCTestCase {
         XCTAssertEqual(try backend.readDNSServers(for: "Wi-Fi"), [String]())
         XCTAssertEqual(backend.flushCount, 1)
     }
+
+    func testRecoverStaleSnapshotSkipsActiveProxyAndTunDNS() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("aurelix-active-guard-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let paths = AppPaths(applicationSupportDirectory: tempDir)
+        let original = NetworkServiceProxyState(
+            serviceName: "Wi-Fi",
+            http: ProxyEndpointConfig(enabled: false),
+            https: ProxyEndpointConfig(enabled: false),
+            socks: ProxyEndpointConfig(enabled: false),
+            bypassDomains: []
+        )
+        let backend = MockSystemProxyBackend(initialStates: ["Wi-Fi": original], initialDNS: ["Wi-Fi": []])
+        let manager = SystemProxyManager(paths: paths, backend: backend)
+
+        try await manager.enable(host: "127.0.0.1", port: 7890)
+        try await manager.enableTunDNS()
+
+        // Calling recovery on the same active manager (e.g. if window lifecycle re-triggers bootstrap)
+        // must NOT wipe live proxy settings, TUN DNS, or snapshot files.
+        let recovered = await manager.recoverStaleSnapshotIfNeeded()
+        XCTAssertFalse(recovered)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: paths.proxySnapshotFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: paths.tunDNSSnapshotFile.path))
+
+        let liveProxy = try backend.readProxyState(for: "Wi-Fi")
+        XCTAssertEqual(liveProxy.http, ProxyEndpointConfig(enabled: true, host: "127.0.0.1", port: 7890))
+        XCTAssertEqual(liveProxy.https, ProxyEndpointConfig(enabled: true, host: "127.0.0.1", port: 7890))
+        XCTAssertEqual(liveProxy.socks, ProxyEndpointConfig(enabled: true, host: "127.0.0.1", port: 7890))
+        XCTAssertEqual(try backend.readDNSServers(for: "Wi-Fi"), SystemProxyDefaults.tunDNSServers)
+    }
 }
 
 private final class MockSystemProxyBackend: SystemProxyBackend, @unchecked Sendable {
