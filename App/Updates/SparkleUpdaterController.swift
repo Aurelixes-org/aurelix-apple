@@ -67,7 +67,8 @@ final class SparkleUpdaterController: ObservableObject {
 
 #if canImport(Sparkle)
 private final class SparkleUserDriverDelegate: NSObject, SPUStandardUserDriverDelegate {
-    func standardUserDriverShouldShowVersionHistory(forAppcastItem item: SUAppcastItem) -> Bool {
+    @objc(standardUserDriverShouldShowVersionHistoryForAppcastItem:)
+    func standardUserDriverShouldShowVersionHistory(for item: SUAppcastItem) -> Bool {
         false
     }
 }
