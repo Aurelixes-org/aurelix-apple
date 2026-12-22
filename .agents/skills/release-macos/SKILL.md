@@ -11,8 +11,8 @@ description: >-
 
 ## Gate Before Mutating
 
-Follow `AGENTS.md` Rule 0 before modifying `version.json` or pushing branches:
-1. Read `version.json` and run `git status -sb` + `git log --oneline release..main` to list unreleased commits.
+Follow `AGENTS.md` Rule 0 and the `git-operations` skill (`.agents/skills/git-operations/SKILL.md`) before modifying `version.json` or pushing branches:
+1. Read `version.json` and run `git status -sb`, `git fetch origin main release`, and `git log --oneline origin/release..main` to list unreleased commits.
 2. Propose the target SemVer `version` (`X.Y.Z`) and incremented integer `build`, then wait for explicit user approval.
 
 ## Standard Release SOP
@@ -37,17 +37,16 @@ git commit -m "chore: bump version to <version> (build <build>)"
 git push origin main
 ```
 
-### 3. Fast-Forward `release` & Trigger CI
+### 3. Promote `main` to `release` & Trigger CI
 
-`.github/workflows/release.yml` runs automatically on push to `release` **only when `version.json.version` changes** (CI syncs `version.json` into `Aurelix.xcodeproj/project.pbxproj` automatically):
+Follow the **Release Branch Policy** in `.agents/skills/git-operations/SKILL.md`. `.github/workflows/release.yml` runs automatically on push to `release` **only when `version.json.version` changes** (CI syncs `version.json` into `Aurelix.xcodeproj/project.pbxproj` automatically):
 
 ```bash
-git checkout release
-git pull --ff-only origin release
-git merge --ff-only main
-git push origin release
-git checkout main
+git push origin main:release
 ```
+
+- Never commit directly to `release`, and never force-push to `release` without explicit authorization.
+- If promotion fails due to branch divergence, stop and report the issue without automatically merging, rebasing, or overwriting `release`.
 
 ### 4. Verify Pipeline & Live Feed
 

@@ -115,15 +115,12 @@ git commit -m "chore: bump version to 0.1.1 (build 2)"
 git push origin main
 ```
 
-### Step 3: Merge `main` into `release` and Push
+### Step 3: Promote `main` to `release`
+Follow the **Release Branch Policy** (`.agents/skills/git-operations/SKILL.md`): `main` is the single source of truth; never commit directly to `release` or force-push without explicit authorization.
 ```bash
-git checkout release
-git pull origin release
-git merge --ff-only main
-git push origin release
-git checkout main
+git push origin main:release
 ```
-*(For the very first release when `release` does not exist yet: `git checkout -b release main && git push -u origin release && git checkout main`.)*
+*(If the promotion fails due to branch divergence, stop and report the issue — do not automatically merge, rebase, or overwrite `release`.)*
 
 ### Step 4: Monitor CI & Verify Live Endpoints
 1. Watch **GitHub Actions → Release macOS (Universal)** until `check-version`, `verify`, `build`, and `publish` all turn green.
@@ -140,7 +137,7 @@ git checkout main
 
 Because R2 retains the previous 9 versions under `macos/v<prev>/`:
 1. **Immediate Sparkle Rollback**: Re-run `Scripts/publish-release-r2.mjs` with the previous version's artifacts (downloaded from its GitHub Release `v<prev>`) and `--version v<prev> --build <prev_build>`, which overwrites `macos/appcast.xml` (`Cache-Control: no-cache`). Clients will immediately stop being offered the broken version.
-2. **Forward Fix (Preferred)**: Fix the regression on `main`, bump `version.json` (`X.Y.(Z+1)` and `build + 1`), merge to `release`, and push to publish a clean replacement release.
+2. **Forward Fix (Preferred)**: Fix the regression on `main`, bump `version.json` (`X.Y.(Z+1)` and `build + 1`), push `main`, and promote to `release` via `git push origin main:release` to publish a clean replacement release.
 
 ---
 

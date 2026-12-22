@@ -35,6 +35,7 @@ Engineering rules, architectural boundaries, and verification gates for `aurelix
 ## 4. Contract SSOT & Release Guardrails
 
 - **Contracts**: Canonical source is `/Users/danielssun/Projects/aurelix/packages/contracts` (`@aurelix/contracts`). **Never** hand-edit `Contracts/`; sync with `./Scripts/sync-contracts.sh` and check with `./Scripts/sync-contracts.sh --check`. Keep `AurelixAPIProtocol` decoupled from raw wire DTOs so `LocalDevAurelixAPI` stays functional.
+- **Git & GitHub**: Follow the `git-operations` skill (`.agents/skills/git-operations/SKILL.md`) for branch policy (`main` as SSOT, promote via `git push origin main:release`, no direct commits or unapproved force-pushes to `release`) and GitHub operations.
 - **Releases**: `version.json` (`version` + `build`) is the version SSOT; production releases trigger exclusively on `release` branch when `version.json.version` changes. **Never** commit Apple `.p12`, notarization credentials, `SPARKLE_PRIVATE_ED_KEY`, or R2 credentials. Follow the `release-macos` skill (`.agents/skills/release-macos/SKILL.md`) and `docs/release-runbook.md`.
 
 ## 5. Repository Layout
