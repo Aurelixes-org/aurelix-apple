@@ -33,6 +33,7 @@ Standard operating procedure for building, signing, notarizing, publishing, and 
 
 Every bundle automatically includes:
 - `Contents/Helpers/aurelix-core` — Official unmodified Mihomo `v1.19.35` Universal Binary fetched & SHA-256 verified by `Scripts/fetch-mihomo.sh`.
+- `Contents/Helpers/aurelix-watchdog` — Crash-safe system proxy watchdog compiled from `Watchdog/`.
 - `Contents/Library/LaunchDaemons/link.aurelixes.macos.helper` — `SMAppService.daemon` privileged TUN helper compiled from `Helper/`.
 - `Contents/Resources/GeoSite.dat` & `GeoIP.dat` — Official MetaCubeX geodata seeded atomically into the data directory on first launch for offline instant startup.
 
@@ -100,10 +101,11 @@ All release artifacts are hosted on **Cloudflare R2** alongside `aurelix-desktop
 
 ### Step 1: Pre-release Checks on `main`
 ```bash
-./Scripts/sync-contracts.sh --check
 swift test --package-path Packages/AurelixCore
 node Scripts/publish-release-r2.mjs --self-test
+./Scripts/sync-contracts.sh --check
 ```
+*(Note: If `sync-contracts.sh --check` reports drift **only** in `Contracts/manifest.json` and `Contracts/README.md` with no diff in `schemas.json` / `client-schemas.json`, it simply means the local sibling `aurelix` repo's `HEAD` advanced and does not block a macOS release.)*
 
 ### Step 2: Bump Version in `version.json`
 Increment `"version"` and `"build"` in `version.json` on `main` (e.g., `0.1.0` / `1` → `0.1.1` / `2`), commit, and push to `origin/main`:
