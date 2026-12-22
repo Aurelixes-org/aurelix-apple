@@ -319,18 +319,11 @@ struct SettingsView: View {
                     .font(.system(size: 12.5, design: .monospaced))
                     .foregroundStyle(AurelixTheme.inkSecondary)
                 Spacer()
-                HStack(spacing: 8) {
-                    Button(i18n.text(.settingsCheckUpdates)) {
-                        updater.checkForUpdates()
-                    }
-                    .buttonStyle(VantageSecondaryButtonStyle(compact: true))
-                    .disabled(!updater.canCheckForUpdates)
-
-                    Button(i18n.text(.settingsOpenDataFolder)) {
-                        NSWorkspace.shared.open(appStore.paths.applicationSupportDirectory)
-                    }
-                    .buttonStyle(VantageSecondaryButtonStyle(compact: true))
+                Button(i18n.text(.settingsCheckUpdates)) {
+                    updater.checkForUpdates()
                 }
+                .buttonStyle(VantageSecondaryButtonStyle(compact: true))
+                .disabled(!updater.canCheckForUpdates)
             }
         }
         .vantagePanel()

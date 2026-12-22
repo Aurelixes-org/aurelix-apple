@@ -192,43 +192,196 @@ private struct TrafficSparklineHeader: View {
 private struct TrafficSparklineCanvas: View {
     let points: [TrafficHistoryPoint]
 
-    var body: some View {
-        Canvas { context, size in
-            guard points.count >= 2 else { return }
-            let maxValue = max(
-                1024.0,
-                points.reduce(0.0) { acc, point in
-                    max(acc, Double(max(point.downloadBytesPerSec, point.uploadBytesPerSec)))
-                }
-            )
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hoverLocationX: CGFloat?
 
-            func makePath(value: (TrafficHistoryPoint) -> Int64) -> Path {
-                var path = Path()
-                let stepX = size.width / CGFloat(max(1, points.count - 1))
-                for (idx, pt) in points.enumerated() {
-                    let x = CGFloat(idx) * stepX
-                    let normalized = CGFloat(Double(value(pt)) / maxValue)
-                    let y = size.height - (normalized * (size.height - 6)) - 3
-                    if idx == 0 {
-                        path.move(to: CGPoint(x: x, y: y))
-                    } else {
-                        path.addLine(to: CGPoint(x: x, y: y))
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            let hoveredIndex = resolveHoveredIndex(width: size.width)
+            let hoveredPoint = hoveredIndex.map { points[$0] }
+
+            ZStack(alignment: .topLeading) {
+                Canvas { context, canvasSize in
+                    let isDark = colorScheme == .dark
+                    let horizontalPadding: CGFloat = 2
+                    let topPadding: CGFloat = 5
+                    let bottomPadding: CGFloat = 4
+                    let drawableWidth = max(1, canvasSize.width - horizontalPadding * 2)
+                    let drawableHeight = max(1, canvasSize.height - topPadding - bottomPadding)
+
+                    // Subtle horizontal midline for visual scale reference
+                    var midline = Path()
+                    let midY = topPadding + drawableHeight * 0.5
+                    midline.move(to: CGPoint(x: horizontalPadding, y: midY))
+                    midline.addLine(to: CGPoint(x: canvasSize.width - horizontalPadding, y: midY))
+                    context.stroke(
+                        midline,
+                        with: .color(AurelixTheme.chartGrid),
+                        style: StrokeStyle(lineWidth: 0.75, dash: [3, 3])
+                    )
+
+                    guard points.count >= 2 else { return }
+
+                    let maxValue = max(
+                        1024.0,
+                        points.reduce(0.0) { acc, point in
+                            max(acc, Double(max(point.downloadBytesPerSec, point.uploadBytesPerSec)))
+                        }
+                    )
+
+                    let stepX = drawableWidth / CGFloat(max(1, points.count - 1))
+
+                    func pointY(_ bytesPerSec: Int64) -> CGFloat {
+                        let normalized = CGFloat(Double(bytesPerSec) / maxValue)
+                        return canvasSize.height - bottomPadding - (normalized * drawableHeight)
+                    }
+
+                    func makeLinePath(value: (TrafficHistoryPoint) -> Int64) -> Path {
+                        var path = Path()
+                        for (idx, pt) in points.enumerated() {
+                            let x = horizontalPadding + CGFloat(idx) * stepX
+                            let y = pointY(value(pt))
+                            if idx == 0 {
+                                path.move(to: CGPoint(x: x, y: y))
+                            } else {
+                                path.addLine(to: CGPoint(x: x, y: y))
+                            }
+                        }
+                        return path
+                    }
+
+                    func makeAreaPath(from linePath: Path) -> Path {
+                        var area = linePath
+                        let baselineY = canvasSize.height - bottomPadding
+                        area.addLine(to: CGPoint(x: horizontalPadding + drawableWidth, y: baselineY))
+                        area.addLine(to: CGPoint(x: horizontalPadding, y: baselineY))
+                        area.closeSubpath()
+                        return area
+                    }
+
+                    let downPath = makeLinePath { $0.downloadBytesPerSec }
+                    let upPath = makeLinePath { $0.uploadBytesPerSec }
+
+                    let downFill = GraphicsContext.Shading.linearGradient(
+                        Gradient(colors: [
+                            AurelixTheme.chartDownload.opacity(isDark ? 0.18 : 0.14),
+                            AurelixTheme.chartDownload.opacity(0.0),
+                        ]),
+                        startPoint: CGPoint(x: 0, y: topPadding),
+                        endPoint: CGPoint(x: 0, y: canvasSize.height - bottomPadding)
+                    )
+                    let upFill = GraphicsContext.Shading.linearGradient(
+                        Gradient(colors: [
+                            AurelixTheme.chartUpload.opacity(isDark ? 0.14 : 0.12),
+                            AurelixTheme.chartUpload.opacity(0.0),
+                        ]),
+                        startPoint: CGPoint(x: 0, y: topPadding),
+                        endPoint: CGPoint(x: 0, y: canvasSize.height - bottomPadding)
+                    )
+
+                    context.fill(makeAreaPath(from: downPath), with: downFill)
+                    context.fill(makeAreaPath(from: upPath), with: upFill)
+
+                    context.stroke(
+                        downPath,
+                        with: .color(AurelixTheme.chartDownload),
+                        style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+                    )
+                    context.stroke(
+                        upPath,
+                        with: .color(AurelixTheme.chartUpload),
+                        style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+                    )
+
+                    if let idx = hoveredIndex {
+                        let pt = points[idx]
+                        let x = horizontalPadding + CGFloat(idx) * stepX
+                        let downY = pointY(pt.downloadBytesPerSec)
+                        let upY = pointY(pt.uploadBytesPerSec)
+
+                        var crosshair = Path()
+                        crosshair.move(to: CGPoint(x: x, y: topPadding - 2))
+                        crosshair.addLine(to: CGPoint(x: x, y: canvasSize.height - bottomPadding + 2))
+                        context.stroke(
+                            crosshair,
+                            with: .color(AurelixTheme.chartCrosshair),
+                            style: StrokeStyle(lineWidth: 1, dash: [2, 2])
+                        )
+
+                        func drawDot(at center: CGPoint, color: Color) {
+                            let haloRect = CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)
+                            context.fill(Path(ellipseIn: haloRect), with: .color(AurelixTheme.surfaceControl))
+                            let dotRect = CGRect(x: center.x - 2.75, y: center.y - 2.75, width: 5.5, height: 5.5)
+                            context.fill(Path(ellipseIn: dotRect), with: .color(color))
+                        }
+
+                        drawDot(at: CGPoint(x: x, y: downY), color: AurelixTheme.chartDownload)
+                        drawDot(at: CGPoint(x: x, y: upY), color: AurelixTheme.chartUpload)
                     }
                 }
-                return path
+                .background(AurelixTheme.surfaceControl, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(AurelixTheme.rule, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let location):
+                        hoverLocationX = location.x
+                    case .ended:
+                        hoverLocationX = nil
+                    }
+                }
+
+                if let point = hoveredPoint {
+                    hoverTooltip(for: point)
+                        .fixedSize()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .offset(y: -30)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
             }
-
-            let downPath = makePath { $0.downloadBytesPerSec }
-            let upPath = makePath { $0.uploadBytesPerSec }
-
-            context.stroke(downPath, with: .color(AurelixTheme.info), lineWidth: 1.6)
-            context.stroke(upPath, with: .color(AurelixTheme.accentGlow), lineWidth: 1.5)
         }
-        .background(AurelixTheme.surfaceControl, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func resolveHoveredIndex(width: CGFloat) -> Int? {
+        guard let hoverLocationX, points.count >= 2, width > 0 else { return nil }
+        let horizontalPadding: CGFloat = 2
+        let drawableWidth = max(1, width - horizontalPadding * 2)
+        let clampedX = min(max(0, hoverLocationX - horizontalPadding), drawableWidth)
+        let ratio = clampedX / drawableWidth
+        let index = Int((ratio * CGFloat(points.count - 1)).rounded())
+        return min(max(0, index), points.count - 1)
+    }
+
+    private func hoverTooltip(for point: TrafficHistoryPoint) -> some View {
+        HStack(spacing: 8) {
+            Text(Self.timeFormatter.string(from: point.timestamp))
+                .foregroundStyle(AurelixTheme.inkMuted)
+            Text("↓ \(ByteRateFormatter.formatRate(point.downloadBytesPerSec))")
+                .foregroundStyle(AurelixTheme.chartDownload)
+            Text("↑ \(ByteRateFormatter.formatRate(point.uploadBytesPerSec))")
+                .foregroundStyle(AurelixTheme.chartUpload)
+        }
+        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+        .monospacedDigit()
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(AurelixTheme.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(AurelixTheme.rule, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(AurelixTheme.ruleStrong, lineWidth: 1)
         )
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.12), radius: 6, y: 2)
     }
 }
 

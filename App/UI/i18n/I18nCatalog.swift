@@ -216,7 +216,6 @@ enum I18nKey {
     case settingsAutoUpdatesSubtitle
     case settingsVersionFormat
     case settingsCheckUpdates
-    case settingsOpenDataFolder
 
     // MenuBarExtra
     case menuSignInRequired
@@ -450,7 +449,6 @@ enum I18nCatalog {
         case .settingsAutoUpdatesSubtitle: return ""
         case .settingsVersionFormat: return "Aurelix %@"
         case .settingsCheckUpdates: return "检查更新"
-        case .settingsOpenDataFolder: return "打开数据目录"
 
         // MenuBarExtra
         case .menuSignInRequired: return "Aurelix • 请先登录"
@@ -684,7 +682,6 @@ enum I18nCatalog {
         case .settingsAutoUpdatesSubtitle: return ""
         case .settingsVersionFormat: return "Aurelix %@"
         case .settingsCheckUpdates: return "Check for Updates"
-        case .settingsOpenDataFolder: return "Open Data Folder"
 
         // MenuBarExtra
         case .menuSignInRequired: return "Aurelix • Sign in required"

@@ -42,6 +42,12 @@ enum AurelixTheme {
     static let info = Color.adaptive(darkHex: 0x64B5FF, lightHex: 0x1A73E8)
     static let infoBg = Color.adaptive(darkHex: 0x001B33, lightHex: 0xE8F2FE)
 
+    // Chart Colors (Adaptive for Dark & Light Modes)
+    static let chartDownload = info
+    static let chartUpload = accentText
+    static let chartGrid = Color.adaptive(darkHex: 0x26282E, lightHex: 0xD8DDE6)
+    static let chartCrosshair = Color.adaptive(darkHex: 0x6E7380, lightHex: 0x8A93A2)
+
     // Radii & Shared Metrics
     static let panelRadius: CGFloat = 12
     static let cardRadius: CGFloat = 10
