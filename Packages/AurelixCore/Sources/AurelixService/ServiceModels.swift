@@ -487,6 +487,21 @@ public struct SubscriptionPlan: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
+    /// True when the plan is paused specifically because its monthly traffic quota is exhausted
+    /// (rather than expired, cancelled, closed, or disabled).
+    public var isQuotaExhausted: Bool {
+        status == .quotaExhausted
+    }
+
+    /// Plans shown in the Overview plan list: includes active plans as well as unexpired plans
+    /// that are only paused due to exhausted traffic quota so users can see usage and buy traffic packs.
+    public var isVisibleInPlanList: Bool {
+        if isActive {
+            return true
+        }
+        return isQuotaExhausted && expiresAt > Date()
+    }
+
     /// `nil` or `0` means unlimited devices; positive integer is the hard device cap for this plan.
     public var effectiveDeviceLimit: Int? {
         guard let deviceLimit, deviceLimit > 0 else { return nil }

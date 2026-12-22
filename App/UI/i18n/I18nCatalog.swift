@@ -130,6 +130,7 @@ enum I18nKey {
     case planStatePreparing
     case planStateLimited
     case planStatePaused
+    case planStateQuotaExhausted
     case planStateExpired
     case planStateCancelled
     case proxiesSwitchedFormat
@@ -363,6 +364,7 @@ enum I18nCatalog {
         case .planStatePreparing: return "准备中"
         case .planStateLimited: return "受限"
         case .planStatePaused: return "已暂停"
+        case .planStateQuotaExhausted: return "流量已用尽"
         case .proxiesSwitchedFormat: return "已切换至 %@"
         case .planStateExpired: return "已过期"
         case .planStateCancelled: return "已取消"
@@ -597,6 +599,7 @@ enum I18nCatalog {
         case .planStatePreparing: return "PREPARING"
         case .planStateLimited: return "LIMITED"
         case .planStatePaused: return "PAUSED"
+        case .planStateQuotaExhausted: return "QUOTA EXHAUSTED"
         case .planStateExpired: return "EXPIRED"
         case .planStateCancelled: return "CANCELLED"
 

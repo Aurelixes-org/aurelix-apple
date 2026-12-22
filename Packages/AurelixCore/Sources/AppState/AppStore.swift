@@ -748,7 +748,11 @@ public final class AppStore: ObservableObject {
         guard let plan = accountStore.activeMembershipPlan,
               plan.isActive,
               plan.expiresAt > Date() else {
-            lastErrorNotice = .noActivePlan
+            if let exhaustedPlan = summary.memberships.first(where: { $0.isQuotaExhausted && $0.expiresAt > Date() }) {
+                lastErrorNotice = .planQuotaExhausted(planName: exhaustedPlan.planName)
+            } else {
+                lastErrorNotice = .noActivePlan
+            }
             return false
         }
 
@@ -857,7 +861,11 @@ public final class AppStore: ObservableObject {
         guard let plan = accountStore.activeMembershipPlan,
               plan.isActive,
               plan.expiresAt > Date() else {
-            await disconnectDueToPolicy(.autoDisconnectedPlanExpired)
+            if let exhaustedPlan = summary.memberships.first(where: { $0.isQuotaExhausted && $0.expiresAt > Date() }) {
+                await disconnectDueToPolicy(.autoDisconnectedQuotaExhausted(planName: exhaustedPlan.planName))
+            } else {
+                await disconnectDueToPolicy(.autoDisconnectedPlanExpired)
+            }
             return
         }
 

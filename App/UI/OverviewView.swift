@@ -412,7 +412,7 @@ struct OverviewView: View {
     // MARK: - Standalone Plan Card
 
     private var planCard: some View {
-        let activeMemberships = (accountStore.accountSummary?.memberships ?? []).filter(\.isActive)
+        let visibleMemberships = (accountStore.accountSummary?.memberships ?? []).filter(\.isVisibleInPlanList)
         let trafficPacks = accountStore.trafficAccount?.entries ?? []
         let trafficBalance = accountStore.trafficAccount?.balanceBytes ?? 0
 
@@ -424,7 +424,7 @@ struct OverviewView: View {
                 ) { tab in
                     switch tab {
                     case .plans:
-                        return "\(i18n.text(.planTabPlans)) (\(activeMemberships.count))"
+                        return "\(i18n.text(.planTabPlans)) (\(visibleMemberships.count))"
                     case .trafficPacks:
                         if accountStore.trafficAccount != nil {
                             return "\(i18n.text(.planTabTrafficPacks)) (\(trafficPacks.count))"
@@ -451,7 +451,7 @@ struct OverviewView: View {
                         }
                         .buttonStyle(VantageSecondaryButtonStyle(compact: true))
                     }
-                } else if !activeMemberships.isEmpty {
+                } else if !visibleMemberships.isEmpty {
                     Button {
                         openPricingPage()
                     } label: {
@@ -463,7 +463,7 @@ struct OverviewView: View {
 
             switch selectedPlanTab {
             case .plans:
-                if activeMemberships.isEmpty {
+                if visibleMemberships.isEmpty {
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(i18n.text(.planEmptyTitle))
@@ -484,7 +484,7 @@ struct OverviewView: View {
                     .padding(.vertical, 4)
                 } else {
                     VStack(spacing: 12) {
-                        ForEach(activeMemberships) { plan in
+                        ForEach(visibleMemberships) { plan in
                             planRowView(plan)
                         }
                     }
@@ -655,40 +655,49 @@ struct OverviewView: View {
 
                 Spacer()
 
-                let isSyncingThisPlan = syncingPlanId == plan.membershipId
-                let didJustSyncThisPlan = syncedPlanFeedbackId == plan.membershipId
-                Button {
-                    Task {
-                        syncingPlanId = plan.membershipId
-                        syncedPlanFeedbackId = nil
-                        await accountStore.syncMembershipSubscription(plan)
-                        let succeeded = accountStore.lastErrorNotice == nil
-                        syncingPlanId = nil
-                        if succeeded {
-                            syncedPlanFeedbackId = plan.membershipId
-                            try? await Task.sleep(for: .seconds(1.8))
-                            if syncedPlanFeedbackId == plan.membershipId {
-                                syncedPlanFeedbackId = nil
+                if !plan.isActive && plan.isQuotaExhausted {
+                    Button {
+                        openPricingPage()
+                    } label: {
+                        Label(i18n.text(.trafficPackBuyAction), systemImage: "arrow.up.right")
+                    }
+                    .buttonStyle(VantagePrimaryButtonStyle(compact: true))
+                } else {
+                    let isSyncingThisPlan = syncingPlanId == plan.membershipId
+                    let didJustSyncThisPlan = syncedPlanFeedbackId == plan.membershipId
+                    Button {
+                        Task {
+                            syncingPlanId = plan.membershipId
+                            syncedPlanFeedbackId = nil
+                            await accountStore.syncMembershipSubscription(plan)
+                            let succeeded = accountStore.lastErrorNotice == nil
+                            syncingPlanId = nil
+                            if succeeded {
+                                syncedPlanFeedbackId = plan.membershipId
+                                try? await Task.sleep(for: .seconds(1.8))
+                                if syncedPlanFeedbackId == plan.membershipId {
+                                    syncedPlanFeedbackId = nil
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isSyncingThisPlan {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text(i18n.text(.planSyncing))
+                            } else if didJustSyncThisPlan {
+                                Image(systemName: "checkmark")
+                                Text(i18n.text(.planSyncDone))
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                Text(isSyncedActive ? i18n.text(.planResyncConfig) : i18n.text(.planSyncAndApply))
                             }
                         }
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        if isSyncingThisPlan {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text(i18n.text(.planSyncing))
-                        } else if didJustSyncThisPlan {
-                            Image(systemName: "checkmark")
-                            Text(i18n.text(.planSyncDone))
-                        } else {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                            Text(isSyncedActive ? i18n.text(.planResyncConfig) : i18n.text(.planSyncAndApply))
-                        }
-                    }
+                    .buttonStyle(VantagePrimaryButtonStyle(compact: true))
+                    .disabled(accountStore.isBusy || syncingPlanId != nil)
                 }
-                .buttonStyle(VantagePrimaryButtonStyle(compact: true))
-                .disabled(accountStore.isBusy || syncingPlanId != nil)
             }
 
             if let quota {
@@ -698,7 +707,11 @@ struct OverviewView: View {
                             Capsule()
                                 .fill(AurelixTheme.surfaceControl)
                             Capsule()
-                                .fill(quota.fraction > 0.85 ? AurelixTheme.warning : AurelixTheme.accent)
+                                .fill(
+                                    (plan.isQuotaExhausted || quota.fraction >= 1.0)
+                                        ? AurelixTheme.danger
+                                        : (quota.fraction > 0.85 ? AurelixTheme.warning : AurelixTheme.accent)
+                                )
                                 .frame(width: max(6, geo.size.width * quota.fraction))
                         }
                     }
@@ -954,12 +967,12 @@ struct OverviewView: View {
     }
 
     private func deviceQuotaText(summary: AccountSummary) -> String {
-        let activeMembershipIDs = Set(summary.memberships.filter(\.isActive).map(\.membershipId))
+        let visibleMembershipIDs = Set(summary.memberships.filter(\.isVisibleInPlanList).map(\.membershipId))
         let uniqueBoundHWIDs = Set(
             accountStore.devices
                 .filter { device in
                     guard let membershipId = device.membershipId else { return false }
-                    return activeMembershipIDs.contains(membershipId)
+                    return visibleMembershipIDs.contains(membershipId)
                 }
                 .map(\.hwid)
         )
@@ -1038,6 +1051,9 @@ struct OverviewView: View {
     }
 
     private func localizedPlanState(_ plan: SubscriptionPlan) -> (label: String, fg: Color, bg: Color) {
+        if plan.isQuotaExhausted {
+            return (i18n.text(.planStateQuotaExhausted), AurelixTheme.danger, AurelixTheme.dangerBg)
+        }
         if let state = plan.serviceState {
             switch state {
             case .active:

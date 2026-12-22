@@ -462,4 +462,47 @@ final class AurelixServiceTests: XCTestCase {
         XCTAssertFalse(makePlan(status: .quotaExhausted, serviceState: nil).isActive)
         XCTAssertFalse(makePlan(status: .cancelled, serviceState: nil).isActive)
     }
+
+    func testSubscriptionPlanVisibilityKeepsUnexpiredQuotaExhaustedPlans() {
+        func makePlan(
+            status: MembershipStatus,
+            serviceState: MembershipServiceState?,
+            expiresIn: TimeInterval = 3600
+        ) -> SubscriptionPlan {
+            SubscriptionPlan(
+                membershipId: "m-vis",
+                planName: "Pro",
+                startsAt: Date().addingTimeInterval(-3600),
+                expiresAt: Date().addingTimeInterval(expiresIn),
+                monthlyTrafficBytes: 100_000,
+                usedTrafficBytes: 100_000,
+                connectionCode: "code",
+                status: status,
+                serviceState: serviceState
+            )
+        }
+
+        // Unexpired quota-exhausted plans stay visible in the plan list even though isActive is false.
+        let pausingExhausted = makePlan(status: .quotaExhausted, serviceState: .pausing)
+        XCTAssertFalse(pausingExhausted.isActive)
+        XCTAssertTrue(pausingExhausted.isQuotaExhausted)
+        XCTAssertTrue(pausingExhausted.isVisibleInPlanList)
+
+        let pausedExhausted = makePlan(status: .quotaExhausted, serviceState: .paused)
+        XCTAssertFalse(pausedExhausted.isActive)
+        XCTAssertTrue(pausedExhausted.isVisibleInPlanList)
+
+        let noServiceStateExhausted = makePlan(status: .quotaExhausted, serviceState: nil)
+        XCTAssertTrue(noServiceStateExhausted.isVisibleInPlanList)
+
+        // Expired quota-exhausted or terminated plans are hidden.
+        XCTAssertFalse(makePlan(status: .quotaExhausted, serviceState: .paused, expiresIn: -60).isVisibleInPlanList)
+        XCTAssertFalse(makePlan(status: .expired, serviceState: .expired).isVisibleInPlanList)
+        XCTAssertFalse(makePlan(status: .cancelled, serviceState: .cancelled).isVisibleInPlanList)
+        XCTAssertFalse(makePlan(status: .planClosed, serviceState: .paused).isVisibleInPlanList)
+        XCTAssertFalse(makePlan(status: .userDisabled, serviceState: .paused).isVisibleInPlanList)
+
+        // Active plans remain visible.
+        XCTAssertTrue(makePlan(status: .applied, serviceState: .active).isVisibleInPlanList)
+    }
 }
