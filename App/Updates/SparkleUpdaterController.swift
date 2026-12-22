@@ -19,6 +19,7 @@ final class SparkleUpdaterController: ObservableObject {
 
     #if canImport(Sparkle)
     private var updaterController: SPUStandardUpdaterController?
+    private let userDriverDelegate = SparkleUserDriverDelegate()
     private var canCheckCancellable: AnyCancellable?
     #endif
 
@@ -39,7 +40,7 @@ final class SparkleUpdaterController: ObservableObject {
         let controller = SPUStandardUpdaterController(
             startingUpdater: startingUpdater,
             updaterDelegate: nil,
-            userDriverDelegate: nil
+            userDriverDelegate: userDriverDelegate
         )
         self.updaterController = controller
         self.automaticallyChecksForUpdates = controller.updater.automaticallyChecksForUpdates
@@ -63,3 +64,11 @@ final class SparkleUpdaterController: ObservableObject {
         #endif
     }
 }
+
+#if canImport(Sparkle)
+private final class SparkleUserDriverDelegate: NSObject, SPUStandardUserDriverDelegate {
+    func standardUserDriverShouldShowVersionHistory(forAppcastItem item: SUAppcastItem) -> Bool {
+        false
+    }
+}
+#endif
