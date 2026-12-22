@@ -8,6 +8,7 @@ import SystemProxyCore
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var signalSources: [DispatchSourceSignal] = []
+    private var windowCloseObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let raw = UserDefaults.standard.string(forKey: "aurelix.ui.appearance") ?? VantageAppearancePreference.dark.rawValue
@@ -21,11 +22,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.applicationIconImage = named
         }
 
+        windowCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.syncActivationPolicyForOpenWindows()
+                }
+            }
+        }
+
         installSignalHandlers()
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            Self.activateRegularPolicy()
+            NotificationCenter.default.post(name: .aurelixOpenMainWindowRequested, object: nil)
+        }
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        if let windowCloseObserver {
+            NotificationCenter.default.removeObserver(windowCloseObserver)
+            self.windowCloseObserver = nil
+        }
         Self.cleanupSynchronouslyOnExit()
+    }
+
+    static func activateRegularPolicy() {
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func syncActivationPolicyForOpenWindows() {
+        let hasOpenRegularWindow = NSApp.windows.contains { window in
+            (window.isVisible || window.isMiniaturized)
+                && window.level == .normal
+                && window.canBecomeMain
+                && !(window is NSPanel)
+        }
+        if !hasOpenRegularWindow && NSApp.activationPolicy() != .accessory {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -64,4 +108,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension Notification.Name {
     static let aurelixDeepLinkReceived = Notification.Name("link.aurelixes.macos.deepLink")
+    static let aurelixOpenMainWindowRequested = Notification.Name("link.aurelixes.macos.openMainWindowRequested")
 }

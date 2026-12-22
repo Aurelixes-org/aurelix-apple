@@ -22,6 +22,9 @@ struct AurelixApp: App {
                 .environmentObject(i18n)
                 .background(WindowAppearanceBridge(preference: appearancePreference))
                 .frame(minWidth: 900, minHeight: 600)
+                .onAppear {
+                    AppDelegate.activateRegularPolicy()
+                }
                 .task {
                     await appStore.bootstrapOnLaunch()
                 }
@@ -113,17 +116,27 @@ private struct SessionRestoreSplashView: View {
 private struct MenuBarLabelView: View {
     @ObservedObject var appStore: AppStore
     @ObservedObject var trafficStore: TrafficStore
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let isActive = appStore.systemProxyEnabled || appStore.tunModeEnabled
-        if isActive {
-            Image(nsImage: Self.renderCompositeMenuBarImage(
-                symbolName: "network.badge.shield.half.filled",
-                top: trafficStore.menuBarUpload,
-                bottom: trafficStore.menuBarDownload
-            ))
-        } else {
-            Image(systemName: "network")
+        Group {
+            if isActive {
+                Image(nsImage: Self.renderCompositeMenuBarImage(
+                    symbolName: "network.badge.shield.half.filled",
+                    top: trafficStore.menuBarUpload,
+                    bottom: trafficStore.menuBarDownload
+                ))
+            } else {
+                Image(systemName: "network")
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aurelixOpenMainWindowRequested)) { _ in
+            AppDelegate.activateRegularPolicy()
+            openWindow(id: "main")
+            DispatchQueue.main.async {
+                NSApp.activate(ignoringOtherApps: true)
+            }
         }
     }
 
@@ -194,8 +207,7 @@ private struct MenuBarContentView: View {
             Divider()
 
             Button(i18n.text(.menuSignInAction)) {
-                NSApp.activate(ignoringOtherApps: true)
-                openWindow(id: "main")
+                openMainWindow()
             }
 
             Button(i18n.text(.menuCheckUpdates)) {
@@ -309,8 +321,7 @@ private struct MenuBarContentView: View {
         }
 
         Button(i18n.text(.menuOpenWindow)) {
-            NSApp.activate(ignoringOtherApps: true)
-            openWindow(id: "main")
+            openMainWindow()
         }
 
         Button(i18n.text(.menuCheckUpdates)) {
@@ -325,6 +336,14 @@ private struct MenuBarContentView: View {
                 await appStore.stopKernel()
                 NSApp.terminate(nil)
             }
+        }
+    }
+
+    private func openMainWindow() {
+        AppDelegate.activateRegularPolicy()
+        openWindow(id: "main")
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
         }
     }
 
