@@ -154,6 +154,9 @@ public final class AppStore: ObservableObject {
         accountStore.onProfileActivated = { [weak self] profile, contentChanged in
             await self?.applyActivatedProfile(profile, contentChanged: contentChanged)
         }
+        accountStore.onSessionInvalidated = { [weak self] in
+            await self?.handleSessionInvalidated()
+        }
 
         await accountStore.bootstrap()
         refreshLaunchAtLoginStatus()
@@ -915,6 +918,31 @@ public final class AppStore: ObservableObject {
             await stopKernel()
         }
         await accountStore.signOut()
+    }
+
+    /// Invoked whenever `accountStore` loses authentication (`unauthorized` / `tokenReuseDetected`).
+    /// Tears down System Proxy, TUN DNS, and Mihomo in an uncancelled task while preserving
+    /// the user's remembered System Proxy / TUN preferences for when they sign back in.
+    private func handleSessionInvalidated() async {
+        stopConnectionGuard()
+        guard lifecycleState.isRunning || systemProxyEnabled || tunModeEnabled else {
+            return
+        }
+        logStore.append(
+            level: "warning",
+            message: "Session invalidated; disconnecting active System Proxy / TUN and stopping kernel."
+        )
+        await Task { @MainActor in
+            if systemProxyEnabled {
+                await setSystemProxyEnabled(false, persistPreference: false)
+            }
+            if tunModeEnabled {
+                await setTunModeEnabled(false, persistPreference: false)
+            }
+            if lifecycleState.isRunning {
+                await stopKernel()
+            }
+        }.value
     }
 
     public func setAllowLan(_ enabled: Bool) async {

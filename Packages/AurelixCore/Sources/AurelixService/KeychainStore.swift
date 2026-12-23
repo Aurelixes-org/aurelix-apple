@@ -26,10 +26,40 @@ public extension KeychainStoreProtocol {
 /// macOS Keychain storage backed by Security.framework with
 /// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`.
 public struct KeychainStore: KeychainStoreProtocol, Sendable {
+    public static let productionService = "link.aurelixes.macos"
+    public static let developmentService = "link.aurelixes.macos.dev"
+
     public let service: String
 
-    public init(service: String = "link.aurelixes.macos") {
+    public init(service: String = KeychainStore.defaultService()) {
         self.service = service
+    }
+
+    /// Resolves the default Keychain service name, isolating Debug / `Aurelix-Dev` builds
+    /// from the production `/Applications/Aurelix.app` Keychain entry so local development
+    /// logins and logouts never revoke or overwrite the active production session.
+    public static func defaultService(bundle: Bundle = .main) -> String {
+        #if DEBUG
+        let isDebug = true
+        #else
+        let isDebug = false
+        #endif
+        return resolveService(
+            executableName: bundle.executableURL?.lastPathComponent,
+            bundleName: bundle.object(forInfoDictionaryKey: "CFBundleName") as? String,
+            isDebug: isDebug
+        )
+    }
+
+    public static func resolveService(
+        executableName: String?,
+        bundleName: String?,
+        isDebug: Bool
+    ) -> String {
+        if isDebug || executableName == "Aurelix-Dev" || bundleName == "Aurelix-Dev" {
+            return developmentService
+        }
+        return productionService
     }
 
     public func saveData(_ data: Data, forKey key: String) throws {

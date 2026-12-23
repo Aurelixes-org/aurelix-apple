@@ -54,5 +54,9 @@ let package = Package(
             name: "PrivilegedHelperClientTests",
             dependencies: ["PrivilegedHelperClient", "AurelixShared"]
         ),
+        .testTarget(
+            name: "AppStateTests",
+            dependencies: ["AppState", "AurelixService", "AurelixShared"]
+        ),
     ]
 )

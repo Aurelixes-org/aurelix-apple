@@ -812,4 +812,52 @@ final class AurelixServiceTests: XCTestCase {
         XCTAssertEqual(janBreakdown?.trafficPackUsedBytes, 0)
         XCTAssertEqual(janBreakdown?.displayTotalUsedBytes, thirtyGB)
     }
+
+    // MARK: - KeychainStore Service Isolation & 401 Refresh Matching
+
+    func testKeychainStoreIsolatesDevAndDebugFromProductionService() {
+        XCTAssertEqual(
+            KeychainStore.resolveService(executableName: "Aurelix", bundleName: "Aurelix", isDebug: false),
+            "link.aurelixes.macos"
+        )
+        XCTAssertEqual(
+            KeychainStore.resolveService(executableName: "Aurelix-Dev", bundleName: "Aurelix-Dev", isDebug: false),
+            "link.aurelixes.macos.dev"
+        )
+        XCTAssertEqual(
+            KeychainStore.resolveService(executableName: "Aurelix", bundleName: "Aurelix-Dev", isDebug: false),
+            "link.aurelixes.macos.dev"
+        )
+        XCTAssertEqual(
+            KeychainStore.resolveService(executableName: "Aurelix", bundleName: "Aurelix", isDebug: true),
+            "link.aurelixes.macos.dev"
+        )
+    }
+
+    func testAuthSessionManagerRefreshIfMatchingRotatesOnceAndReusesRotatedToken() async throws {
+        let keychain = InMemoryKeychainStore()
+        let hwidProvider = HWIDProvider(platformUUIDReader: { "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE" })
+        let validUnexpiredTokens = AuthTokens(
+            accessToken: "acc_stale_on_server",
+            refreshToken: "ref_initial",
+            expiresAt: Date().addingTimeInterval(900)
+        )
+        try keychain.saveCodable(validUnexpiredTokens, forKey: "auth.tokens")
+
+        let api = CountingRefreshAPI()
+        let manager = AuthSessionManager(api: api, keychain: keychain, hwidProvider: hwidProvider)
+
+        // Two concurrent 401 recoveries for the same rejected token coalesce into one refresh.
+        async let r1 = manager.refreshAccessTokenIfMatching("acc_stale_on_server")
+        async let r2 = manager.refreshAccessTokenIfMatching("acc_stale_on_server")
+        let concurrentResults = try await [r1, r2]
+
+        // A late 401 for the already-replaced token returns the rotated token without a second refresh.
+        let lateResult = try await manager.refreshAccessTokenIfMatching("acc_stale_on_server")
+
+        let callCount = await api.refreshCallCount
+        XCTAssertEqual(callCount, 1)
+        XCTAssertEqual(concurrentResults, ["acc_rotated_1", "acc_rotated_1"])
+        XCTAssertEqual(lateResult, "acc_rotated_1")
+    }
 }

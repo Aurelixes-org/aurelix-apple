@@ -152,6 +152,34 @@ public actor AuthSessionManager {
         return refreshed.accessToken
     }
 
+    /// Performs a single-flight refresh when an API endpoint rejected `rejectedAccessToken`
+    /// with 401 Unauthorized. If another caller already rotated to a newer non-expired access
+    /// token while the rejected request was in flight, returns that newer token without
+    /// triggering a duplicate refresh.
+    public func refreshAccessTokenIfMatching(
+        _ rejectedAccessToken: String,
+        now: Date = Date()
+    ) async throws -> String {
+        if let existingTask = inFlightRefresh {
+            let rotated = try await existingTask.value
+            return rotated.accessToken
+        }
+
+        if currentTokens == nil {
+            _ = try restoreSession()
+        }
+        guard let tokens = currentTokens else {
+            throw AurelixServiceError.unauthorized("Not signed in.")
+        }
+
+        if tokens.accessToken != rejectedAccessToken && !tokens.isExpired(now: now) {
+            return tokens.accessToken
+        }
+
+        let refreshed = try await refreshTokensSingleFlight(using: tokens.refreshToken)
+        return refreshed.accessToken
+    }
+
     public func logout() async {
         let accessToken = currentTokens?.accessToken
         let refreshToken = currentTokens?.refreshToken

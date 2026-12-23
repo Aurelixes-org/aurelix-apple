@@ -40,6 +40,10 @@ public final class AccountStore: ObservableObject {
     /// `config.runtime.yaml` and hot-reload Mihomo (`PUT /configs?force=true`).
     public var onProfileActivated: (@MainActor (_ profile: StoredProfile, _ contentChanged: Bool) async -> Void)?
 
+    /// Invoked whenever an authenticated session is invalidated (`unauthorized` / `tokenReuseDetected`)
+    /// so `AppStore` can safely tear down System Proxy / TUN and stop Mihomo.
+    public var onSessionInvalidated: (@MainActor () async -> Void)?
+
     private let keychain: KeychainStoreProtocol
     private let hwidProvider: HWIDProviding
     private let api: AurelixAPIProtocol
@@ -56,17 +60,18 @@ public final class AccountStore: ObservableObject {
         paths: AppPaths = .default,
         serverURL: URL = AurelixContractConstants.resolveAPIBaseURL(),
         keychain: KeychainStoreProtocol = KeychainStore(),
-        hwidProvider: HWIDProviding = HWIDProvider()
+        hwidProvider: HWIDProviding = HWIDProvider(),
+        api: AurelixAPIProtocol? = nil
     ) {
         self.profileManager = ProfileManager(paths: paths)
         self.serverURL = serverURL
         self.keychain = keychain
         self.hwidProvider = hwidProvider
 
-        let liveAPI = LiveAurelixAPI(baseURL: serverURL)
-        self.api = liveAPI
+        let resolvedAPI = api ?? LiveAurelixAPI(baseURL: serverURL)
+        self.api = resolvedAPI
         self.authManager = AuthSessionManager(
-            api: liveAPI,
+            api: resolvedAPI,
             keychain: keychain,
             hwidProvider: hwidProvider,
             tokensKeychainKey: Self.keychainKey(for: serverURL)
@@ -138,11 +143,7 @@ public final class AccountStore: ObservableObject {
         isBusy = true
         defer { isBusy = false }
         await authManager.logout()
-        isAuthenticated = false
-        accountSummary = nil
-        trafficAccount = nil
-        monthlyTrafficPackDebits = nil
-        devices = []
+        invalidateLocalSessionState()
         lastErrorNotice = nil
     }
 
@@ -153,11 +154,12 @@ public final class AccountStore: ObservableObject {
             lastErrorNotice = nil
         }
         do {
-            let token = try await authManager.validAccessToken()
-            async let summaryTask = api.fetchAccountSummary(accessToken: token)
-            async let devicesTask = api.fetchDevices(accessToken: token)
-
-            let (summary, deviceList) = try await (summaryTask, devicesTask)
+            let (summary, deviceList, token) = try await withAuthorizedToken { token in
+                async let summaryTask = self.api.fetchAccountSummary(accessToken: token)
+                async let devicesTask = self.api.fetchDevices(accessToken: token)
+                let (summary, deviceList) = try await (summaryTask, devicesTask)
+                return (summary, deviceList, token)
+            }
             accountSummary = summary
             devices = deviceList
             lastAccountRefreshAt = Date()
@@ -190,13 +192,13 @@ public final class AccountStore: ObservableObject {
                 if let svcErr = error as? AurelixServiceError {
                     switch svcErr {
                     case .clientUpgradeRequired, .unauthorized, .tokenReuseDetected:
-                        handleServiceError(svcErr)
+                        await handleServiceError(svcErr)
                     default:
                         break
                     }
                 }
             } else {
-                handleServiceError(error)
+                await handleServiceError(error)
             }
             return false
         }
@@ -262,22 +264,28 @@ public final class AccountStore: ObservableObject {
     /// Binds this Mac's HWID to `membershipId` via `POST /v1/client/devices` (idempotent if already bound).
     @discardableResult
     public func bindCurrentDevice(to membershipId: String) async throws -> ClientDevice {
-        let token = try await authManager.validAccessToken()
         let meta = try deviceMetadata ?? hwidProvider.deviceMetadata()
         deviceMetadata = meta
-        let bound = try await api.bindDevice(
-            membershipId: membershipId,
-            device: meta,
-            accessToken: token
-        )
-        // Deduplicate both by record ID and by (hwid, membershipId) so a remotely kicked
-        // old record is never left alongside the newly bound record.
-        devices.removeAll { existing in
-            existing.id == bound.id
-                || (existing.hwid == bound.hwid && existing.membershipId == bound.membershipId)
+        do {
+            let bound = try await withAuthorizedToken { token in
+                try await self.api.bindDevice(
+                    membershipId: membershipId,
+                    device: meta,
+                    accessToken: token
+                )
+            }
+            // Deduplicate both by record ID and by (hwid, membershipId) so a remotely kicked
+            // old record is never left alongside the newly bound record.
+            devices.removeAll { existing in
+                existing.id == bound.id
+                    || (existing.hwid == bound.hwid && existing.membershipId == bound.membershipId)
+            }
+            devices.insert(bound, at: 0)
+            return bound
+        } catch let error as AurelixServiceError where Self.isSessionInvalidationError(error) {
+            await handleServiceError(error)
+            throw error
         }
-        devices.insert(bound, at: 0)
-        return bound
     }
 
     /// Unbinds a device slot without revoking the user's login session.
@@ -285,8 +293,9 @@ public final class AccountStore: ObservableObject {
         guard isAuthenticated else { return }
         lastErrorNotice = nil
         do {
-            let token = try await authManager.validAccessToken()
-            try await api.revokeDevice(deviceId: device.id, accessToken: token)
+            try await withAuthorizedToken { token in
+                try await self.api.revokeDevice(deviceId: device.id, accessToken: token)
+            }
             devices.removeAll { $0.id == device.id }
             _ = await refreshAccountAndDevices(silent: true)
         } catch AurelixServiceError.httpError(let statusCode, let code, _)
@@ -295,7 +304,7 @@ public final class AccountStore: ObservableObject {
             devices.removeAll { $0.id == device.id }
             _ = await refreshAccountAndDevices(silent: true)
         } catch {
-            handleServiceError(error)
+            await handleServiceError(error)
         }
     }
 
@@ -322,18 +331,19 @@ public final class AccountStore: ObservableObject {
         defer { isBusy = false }
 
         do {
-            let token = try await authManager.validAccessToken()
-            let outcome = try await profileManager.syncMembershipSubscription(
-                membershipId: membership.membershipId,
-                planName: membership.planName,
-                accessToken: token,
-                api: api,
-                forceRefresh: forceRefresh
-            )
+            let outcome = try await withAuthorizedToken { token in
+                try await self.profileManager.syncMembershipSubscription(
+                    membershipId: membership.membershipId,
+                    planName: membership.planName,
+                    accessToken: token,
+                    api: self.api,
+                    forceRefresh: forceRefresh
+                )
+            }
             await refreshProfileList()
             await onProfileActivated?(outcome.profile, outcome.didChangeContent)
         } catch {
-            handleServiceError(error)
+            await handleServiceError(error)
         }
     }
 
@@ -359,7 +369,7 @@ public final class AccountStore: ObservableObject {
             await refreshProfileList()
             await onProfileActivated?(outcome.profile, outcome.didChangeContent)
         } catch {
-            handleServiceError(error)
+            await handleServiceError(error)
         }
     }
 
@@ -451,21 +461,62 @@ public final class AccountStore: ObservableObject {
         do {
             try await action()
         } catch {
-            handleServiceError(error)
+            await handleServiceError(error)
         }
     }
 
-    private func handleServiceError(_ error: Error) {
+    /// Executes an authenticated API operation with a single-flight 401 retry:
+    /// if the endpoint rejects the current access token with `.unauthorized`, refreshes once
+    /// (only when the rejected token still matches the cached token) and retries the operation.
+    private func withAuthorizedToken<T>(
+        _ operation: (String) async throws -> T
+    ) async throws -> T {
+        let token = try await authManager.validAccessToken()
+        do {
+            return try await operation(token)
+        } catch AurelixServiceError.unauthorized {
+            let refreshedToken = try await authManager.refreshAccessTokenIfMatching(token)
+            return try await operation(refreshedToken)
+        }
+    }
+
+    private static func isSessionInvalidationError(_ error: AurelixServiceError) -> Bool {
+        switch error {
+        case .tokenReuseDetected, .unauthorized:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func invalidateLocalSessionState() {
+        stopHourlyAutoSync()
+        isAuthenticated = false
+        accountSummary = nil
+        trafficAccount = nil
+        monthlyTrafficPackDebits = nil
+        devices = []
+    }
+
+    private func handleServiceError(_ error: Error) async {
         if let serviceError = error as? AurelixServiceError {
             switch serviceError {
             case .clientUpgradeRequired(let message):
                 upgradeRequiredMessage = message
                 return
             case .tokenReuseDetected, .unauthorized:
-                isAuthenticated = false
-                accountSummary = nil
-                trafficAccount = nil
-                devices = []
+                let wasAuthenticated = isAuthenticated
+                invalidateLocalSessionState()
+                lastErrorNotice = AppNoticeMapper.map(serviceError)
+                // Run cleanup & AppStore proxy/TUN teardown in an uncancelled MainActor task
+                // so cancelling connectionGuardTask never interrupts proxy restoration.
+                await Task { @MainActor [weak self] in
+                    await self?.authManager.clearLocalSession()
+                    if wasAuthenticated {
+                        await self?.onSessionInvalidated?()
+                    }
+                }.value
+                return
             case .cancelled:
                 return
             default:
