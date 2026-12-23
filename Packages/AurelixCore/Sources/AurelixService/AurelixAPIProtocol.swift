@@ -47,6 +47,12 @@ public protocol AurelixAPIProtocol: Sendable {
 
     func fetchAccountSummary(accessToken: String) async throws -> AccountSummary
     func fetchTrafficAccount(accessToken: String) async throws -> TrafficAccountSummary?
+    /// Fetches traffic-pack usage debit entries (`GET /v1/client/traffic?kind=usage`), stopping
+    /// pagination once entries fall before `earliestPeriod` (`YYYY-MM`). Returns `nil` on HTTP 404.
+    func fetchTrafficUsageEntries(
+        accessToken: String,
+        earliestPeriod: String?
+    ) async throws -> [TrafficUsageEntry]?
     func fetchDevices(accessToken: String) async throws -> [ClientDevice]
     func bindDevice(membershipId: String, device: DeviceMetadata, accessToken: String) async throws -> ClientDevice
     func revokeDevice(deviceId: String, accessToken: String) async throws

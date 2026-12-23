@@ -182,6 +182,16 @@ public actor LocalDevAurelixAPI: AurelixAPIProtocol {
         )
     }
 
+    public func fetchTrafficUsageEntries(
+        accessToken: String,
+        earliestPeriod: String?
+    ) async throws -> [TrafficUsageEntry]? {
+        guard !accessToken.isEmpty else {
+            throw AurelixServiceError.unauthorized(nil)
+        }
+        return []
+    }
+
     public func fetchDevices(accessToken: String) async throws -> [ClientDevice] {
         guard !accessToken.isEmpty else {
             throw AurelixServiceError.unauthorized(nil)

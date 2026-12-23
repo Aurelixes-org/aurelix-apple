@@ -70,6 +70,7 @@ private actor CountingRefreshAPI: AurelixAPIProtocol {
     }
 
     func fetchTrafficAccount(accessToken: String) async throws -> TrafficAccountSummary? { nil }
+    func fetchTrafficUsageEntries(accessToken: String, earliestPeriod: String?) async throws -> [TrafficUsageEntry]? { [] }
 
     func fetchDevices(accessToken: String) async throws -> [ClientDevice] { [] }
     func bindDevice(membershipId: String, device: DeviceMetadata, accessToken: String) async throws -> ClientDevice {
@@ -504,5 +505,311 @@ final class AurelixServiceTests: XCTestCase {
 
         // Active plans remain visible.
         XCTAssertTrue(makePlan(status: .applied, serviceState: .active).isVisibleInPlanList)
+    }
+
+    func testPlanQuotaBreakdownSeparatesBaseQuotaAndClampsGraceOverspill() {
+        let thirtyGB: Int64 = 30_000_000_000
+        let usedWithOverspill: Int64 = 60_060_000_000
+
+        let exhaustedPlan = SubscriptionPlan(
+            membershipId: "m-over",
+            planName: "Free Plan",
+            startsAt: Date().addingTimeInterval(-3600),
+            expiresAt: Date().addingTimeInterval(3600),
+            monthlyTrafficBytes: thirtyGB,
+            usedTrafficBytes: usedWithOverspill,
+            connectionCode: "code",
+            status: .quotaExhausted,
+            serviceState: .paused
+        )
+
+        let depletedPack = TrafficAccountSummary(
+            balanceBytes: 0,
+            entries: [
+                TrafficPackEntry(
+                    operationId: "op-30g",
+                    deltaBytes: thirtyGB,
+                    remainingBytes: 0,
+                    createdAt: Date()
+                )
+            ]
+        )
+
+        // 30 GB base + 30 GB depleted pack clamps the 0.06 GB cutoff overspill to exact 60 GB.
+        let breakdown = exhaustedPlan.quotaBreakdown(trafficAccount: depletedPack)
+        XCTAssertEqual(breakdown?.baseTotalBytes, thirtyGB)
+        XCTAssertEqual(breakdown?.baseUsedBytes, thirtyGB)
+        XCTAssertEqual(breakdown?.baseRemainingBytes, 0)
+        XCTAssertEqual(breakdown?.baseUsageFraction, 1.0)
+        XCTAssertEqual(breakdown?.isBaseExhausted, true)
+        XCTAssertEqual(breakdown?.trafficPackUsedBytes, thirtyGB)
+        XCTAssertEqual(breakdown?.displayTotalUsedBytes, 60_000_000_000)
+
+        let cappedDirs = breakdown!.displayDirections(rawUplink: 8_290_000_000, rawDownlink: 51_770_000_000)
+        XCTAssertEqual(cappedDirs.uplink + cappedDirs.downlink, 60_000_000_000)
+
+        // Without any traffic packs, cutoff overspill is clamped to base quota (30 GB).
+        let noPackBreakdown = exhaustedPlan.quotaBreakdown(trafficAccount: TrafficAccountSummary(balanceBytes: 0, entries: []))
+        XCTAssertEqual(noPackBreakdown?.trafficPackUsedBytes, 0)
+        XCTAssertEqual(noPackBreakdown?.displayTotalUsedBytes, thirtyGB)
+
+        // Active overage within a larger traffic pack keeps exact pack consumption.
+        let activePlan = SubscriptionPlan(
+            membershipId: "m-active-over",
+            planName: "Pro Plan",
+            startsAt: Date().addingTimeInterval(-3600),
+            expiresAt: Date().addingTimeInterval(3600),
+            monthlyTrafficBytes: thirtyGB,
+            usedTrafficBytes: 45_000_000_000,
+            connectionCode: "code",
+            status: .applied,
+            serviceState: .active
+        )
+        let activePack = TrafficAccountSummary(
+            balanceBytes: 85_000_000_000,
+            entries: [
+                TrafficPackEntry(
+                    operationId: "op-100g",
+                    deltaBytes: 100_000_000_000,
+                    remainingBytes: 85_000_000_000,
+                    createdAt: Date()
+                )
+            ]
+        )
+        let activeBreakdown = activePlan.quotaBreakdown(trafficAccount: activePack)
+        XCTAssertEqual(activeBreakdown?.baseUsedBytes, thirtyGB)
+        XCTAssertEqual(activeBreakdown?.trafficPackUsedBytes, 15_000_000_000)
+        XCTAssertEqual(activeBreakdown?.displayTotalUsedBytes, 45_000_000_000)
+
+        let partialPlan = SubscriptionPlan(
+            membershipId: "m-partial",
+            planName: "Pro Plan",
+            startsAt: Date().addingTimeInterval(-3600),
+            expiresAt: Date().addingTimeInterval(3600),
+            monthlyTrafficBytes: 100_000_000_000,
+            usedTrafficBytes: 25_000_000_000,
+            connectionCode: "code",
+            status: .applied,
+            serviceState: .active
+        )
+        let partial = partialPlan.quotaBreakdown(trafficAccount: activePack)
+        XCTAssertEqual(partial?.baseUsedBytes, 25_000_000_000)
+        XCTAssertEqual(partial?.baseRemainingBytes, 75_000_000_000)
+        XCTAssertEqual(partial?.baseUsageFraction ?? 0, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(partial?.isBaseExhausted, false)
+        XCTAssertEqual(partial?.trafficPackUsedBytes, 0)
+        XCTAssertEqual(partial?.displayTotalUsedBytes, 25_000_000_000)
+    }
+
+    func testTrafficAccountSummaryPoolMetrics() {
+        let empty = TrafficAccountSummary(balanceBytes: 0, entries: [])
+        XCTAssertFalse(empty.hasTrafficPacks)
+        XCTAssertEqual(empty.totalBytes, 0)
+        XCTAssertEqual(empty.usedBytes, 0)
+        XCTAssertEqual(empty.usageFraction, 0)
+
+        let depleted = TrafficAccountSummary(
+            balanceBytes: 0,
+            entries: [
+                TrafficPackEntry(
+                    operationId: "op-1",
+                    deltaBytes: 30_000_000_000,
+                    remainingBytes: 0,
+                    createdAt: Date()
+                )
+            ]
+        )
+        XCTAssertTrue(depleted.hasTrafficPacks)
+        XCTAssertEqual(depleted.totalBytes, 30_000_000_000)
+        XCTAssertEqual(depleted.usedBytes, 30_000_000_000)
+        XCTAssertEqual(depleted.usageFraction, 1.0)
+
+        let active = TrafficAccountSummary(
+            balanceBytes: 70_000_000_000,
+            entries: [
+                TrafficPackEntry(
+                    operationId: "op-1",
+                    deltaBytes: 30_000_000_000,
+                    remainingBytes: 0,
+                    createdAt: Date()
+                ),
+                TrafficPackEntry(
+                    operationId: "op-2",
+                    deltaBytes: 100_000_000_000,
+                    remainingBytes: 70_000_000_000,
+                    createdAt: Date()
+                )
+            ]
+        )
+        XCTAssertTrue(active.hasTrafficPacks)
+        XCTAssertEqual(active.totalBytes, 130_000_000_000)
+        XCTAssertEqual(active.usedBytes, 60_000_000_000)
+        XCTAssertEqual(active.usageFraction, 60.0 / 130.0, accuracy: 0.0001)
+    }
+
+    func testLiveAPIFetchTrafficUsageEntriesPaginatesAndStopsBeforeEarliestPeriod() async throws {
+        let transport = MockHTTPTransport { request in
+            let url = try XCTUnwrap(request.url)
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let query = Dictionary(uniqueKeysWithValues: items.compactMap { item in
+                item.value.map { (item.name, $0) }
+            })
+            XCTAssertEqual(query["kind"], "usage")
+
+            let body: String
+            if query["before"] == nil {
+                body = """
+                {
+                  "balanceBytes": "0",
+                  "revision": 12,
+                  "hasMore": true,
+                  "entries": [
+                    {
+                      "operationId": "op-12",
+                      "revision": 12,
+                      "kind": "usage",
+                      "deltaBytes": "-10000000000",
+                      "remainingBytes": null,
+                      "membershipId": "m-1",
+                      "period": "2026-12",
+                      "createdAt": "2026-12-20T10:00:00.000Z"
+                    },
+                    {
+                      "operationId": "op-11",
+                      "revision": 11,
+                      "kind": "usage",
+                      "deltaBytes": "-20000000000",
+                      "remainingBytes": null,
+                      "membershipId": "m-1",
+                      "period": "2026-12",
+                      "createdAt": "2026-12-18T10:00:00.000Z"
+                    }
+                  ]
+                }
+                """
+            } else {
+                XCTAssertEqual(query["before"], "11")
+                XCTAssertEqual(query["revision"], "12")
+                body = """
+                {
+                  "balanceBytes": "0",
+                  "revision": 12,
+                  "hasMore": true,
+                  "entries": [
+                    {
+                      "operationId": "op-9",
+                      "revision": 9,
+                      "kind": "usage",
+                      "deltaBytes": "-5000000000",
+                      "remainingBytes": null,
+                      "membershipId": "m-2",
+                      "period": "2026-12",
+                      "createdAt": "2026-12-10T10:00:00.000Z"
+                    },
+                    {
+                      "operationId": "op-5",
+                      "revision": 5,
+                      "kind": "usage",
+                      "deltaBytes": "-15000000000",
+                      "remainingBytes": null,
+                      "membershipId": "m-1",
+                      "period": "2026-11",
+                      "createdAt": "2026-11-28T10:00:00.000Z"
+                    }
+                  ]
+                }
+                """
+            }
+
+            let response = HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (Data(body.utf8), response)
+        }
+
+        let api = LiveAurelixAPI(transport: transport)
+        let entries = try await api.fetchTrafficUsageEntries(
+            accessToken: "token",
+            earliestPeriod: "2026-12"
+        )
+        let unwrapped = try XCTUnwrap(entries)
+        // Stopped after page 2 because page 2 crossed into "2026-11" < "2026-12".
+        let reqCount = await transport.requestCount()
+        XCTAssertEqual(reqCount, 2)
+        XCTAssertEqual(unwrapped.count, 4)
+
+        let decTotals = TrafficUsageEntry.debitedBytesByMembership(
+            from: unwrapped,
+            periodsByMembership: ["m-1": "2026-12", "m-2": "2026-12"]
+        )
+        XCTAssertEqual(decTotals["m-1"], 30_000_000_000)
+        XCTAssertEqual(decTotals["m-2"], 5_000_000_000)
+
+        // Next month ("2027-01") has zero debits even though historical packs were consumed in Dec.
+        let janTotals = TrafficUsageEntry.debitedBytesByMembership(
+            from: unwrapped,
+            periodsByMembership: ["m-1": "2027-01"]
+        )
+        XCTAssertEqual(janTotals["m-1"] ?? 0, 0)
+    }
+
+    func testLiveAPIFetchTrafficUsageEntriesReturnsNilOn404() async throws {
+        let transport = MockHTTPTransport { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 404,
+                httpVersion: "HTTP/1.1",
+                headerFields: nil
+            )!
+            return (Data(), response)
+        }
+
+        let api = LiveAurelixAPI(transport: transport)
+        let entries = try await api.fetchTrafficUsageEntries(
+            accessToken: "token",
+            earliestPeriod: "2027-01"
+        )
+        XCTAssertNil(entries)
+    }
+
+    func testCrossMonthRolloverDoesNotLeakPreviousMonthTrafficPackUsage() {
+        let thirtyGB: Int64 = 30_000_000_000
+        let janPlanWithGraceOverspill = SubscriptionPlan(
+            membershipId: "m-1",
+            planName: "Free Plan",
+            startsAt: Date().addingTimeInterval(-3600),
+            expiresAt: Date().addingTimeInterval(3600),
+            monthlyTrafficBytes: thirtyGB,
+            usedTrafficBytes: 30_060_000_000,
+            connectionCode: "code",
+            status: .quotaExhausted,
+            serviceState: .paused
+        )
+
+        // Historical 30 GB traffic pack depleted in December 2026.
+        let historicalDepletedPack = TrafficAccountSummary(
+            balanceBytes: 0,
+            entries: [
+                TrafficPackEntry(
+                    operationId: "op-dec",
+                    deltaBytes: thirtyGB,
+                    remainingBytes: 0,
+                    createdAt: Date().addingTimeInterval(-30 * 24 * 3600)
+                )
+            ]
+        )
+
+        // With exact January usage ledger reporting 0 debited bytes, the 0.06 GB cutoff
+        // overspill is NOT misattributed to December's depleted traffic pack.
+        let janBreakdown = janPlanWithGraceOverspill.quotaBreakdown(
+            trafficPackDebitedBytes: 0,
+            trafficAccount: historicalDepletedPack
+        )
+        XCTAssertEqual(janBreakdown?.baseUsedBytes, thirtyGB)
+        XCTAssertEqual(janBreakdown?.trafficPackUsedBytes, 0)
+        XCTAssertEqual(janBreakdown?.displayTotalUsedBytes, thirtyGB)
     }
 }

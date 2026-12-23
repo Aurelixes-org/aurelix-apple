@@ -240,9 +240,12 @@ struct MembershipConnectionCodeDTO: Decodable, Sendable {
 /// Mirrors `trafficAccountSchema` in `@aurelix/contracts/src/traffic.ts`.
 struct TrafficAccountEntryDTO: Decodable, Sendable {
     let operationId: String
+    let revision: Int?
     let kind: String
     let deltaBytes: String
     let remainingBytes: String?
+    let membershipId: String?
+    let period: String?
     let createdAt: Date
 
     func toPurchasePack() -> TrafficPackEntry? {
@@ -254,11 +257,34 @@ struct TrafficAccountEntryDTO: Decodable, Sendable {
             createdAt: createdAt
         )
     }
+
+    func toUsageEntry() -> TrafficUsageEntry? {
+        guard kind == "usage",
+              let membershipId, !membershipId.isEmpty,
+              let period, !period.isEmpty else {
+            return nil
+        }
+        let rawDelta = Int64(deltaBytes) ?? 0
+        let debited: Int64 = rawDelta < 0
+            ? (rawDelta == Int64.min ? Int64.max : -rawDelta)
+            : rawDelta
+        guard debited > 0 else { return nil }
+        return TrafficUsageEntry(
+            operationId: operationId,
+            revision: revision ?? 0,
+            membershipId: membershipId,
+            period: period,
+            debitedBytes: debited,
+            createdAt: createdAt
+        )
+    }
 }
 
 struct TrafficAccountDTO: Decodable, Sendable {
     let balanceBytes: String
+    let revision: Int?
     let entries: [TrafficAccountEntryDTO]
+    let hasMore: Bool?
 
     func toDomain() -> TrafficAccountSummary {
         TrafficAccountSummary(

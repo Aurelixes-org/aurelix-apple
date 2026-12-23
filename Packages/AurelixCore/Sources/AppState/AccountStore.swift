@@ -12,6 +12,9 @@ public final class AccountStore: ObservableObject {
     @Published public private(set) var isBusy = false
     @Published public private(set) var accountSummary: AccountSummary?
     @Published public private(set) var trafficAccount: TrafficAccountSummary?
+    /// Exact traffic pack bytes debited per membership in its current billing period
+    /// (`GET /v1/client/traffic?kind=usage`), or `nil` when unavailable.
+    @Published public private(set) var monthlyTrafficPackDebits: [String: Int64]?
     @Published public private(set) var devices: [ClientDevice] = []
     @Published public private(set) var deviceMetadata: DeviceMetadata?
     @Published public private(set) var profiles: [StoredProfile] = []
@@ -138,6 +141,7 @@ public final class AccountStore: ObservableObject {
         isAuthenticated = false
         accountSummary = nil
         trafficAccount = nil
+        monthlyTrafficPackDebits = nil
         devices = []
         lastErrorNotice = nil
     }
@@ -163,6 +167,21 @@ public final class AccountStore: ObservableObject {
             } else {
                 trafficAccount = try? await api.fetchTrafficAccount(accessToken: token)
             }
+
+            let overagePeriodsByMembership = Self.overagePeriodsByMembership(for: summary.memberships)
+            if overagePeriodsByMembership.isEmpty {
+                monthlyTrafficPackDebits = [:]
+            } else if let usageEntries = try? await api.fetchTrafficUsageEntries(
+                accessToken: token,
+                earliestPeriod: overagePeriodsByMembership.values.min()
+            ) {
+                monthlyTrafficPackDebits = TrafficUsageEntry.debitedBytesByMembership(
+                    from: usageEntries,
+                    periodsByMembership: overagePeriodsByMembership
+                )
+            } else {
+                monthlyTrafficPackDebits = nil
+            }
             return true
         } catch {
             if silent {
@@ -181,6 +200,34 @@ public final class AccountStore: ObservableObject {
             }
             return false
         }
+    }
+
+    /// Exact traffic pack bytes debited for `membershipId` in its current billing period,
+    /// or `nil` when the usage ledger has not been loaded / is unavailable.
+    public func currentMonthTrafficPackDebitedBytes(for membershipId: String) -> Int64? {
+        guard let debits = monthlyTrafficPackDebits else { return nil }
+        return debits[membershipId] ?? 0
+    }
+
+    private static func overagePeriodsByMembership(
+        for memberships: [SubscriptionPlan],
+        now: Date = Date()
+    ) -> [String: String] {
+        var result: [String: String] = [:]
+        lazy var fallbackPeriod: String = {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+            let comps = calendar.dateComponents([.year, .month], from: now)
+            return String(format: "%04d-%02d", comps.year ?? 1970, comps.month ?? 1)
+        }()
+        for plan in memberships {
+            guard let monthly = plan.monthlyTrafficBytes, monthly > 0 else { continue }
+            let rawUsed = plan.usedTrafficBytes ?? plan.usage?.billedTotalBytes ?? 0
+            guard rawUsed > monthly else { continue }
+            let period = (plan.usage?.period.isEmpty == false) ? plan.usage!.period : fallbackPeriod
+            result[plan.membershipId] = period
+        }
+        return result
     }
 
     /// Returns the currently synced active membership, falling back to the primary active membership.

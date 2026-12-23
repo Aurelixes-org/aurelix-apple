@@ -132,6 +132,80 @@ public struct LiveAurelixAPI: AurelixAPIProtocol, Sendable {
         }
     }
 
+    public func fetchTrafficUsageEntries(
+        accessToken: String,
+        earliestPeriod: String?
+    ) async throws -> [TrafficUsageEntry]? {
+        let maxPages = 10
+        var collected: [TrafficUsageEntry] = []
+        var beforeRevision: Int?
+        var snapshotRevision: Int?
+
+        for _ in 0..<maxPages {
+            guard var components = URLComponents(
+                url: endpointURL(path: "/v1/client/traffic"),
+                resolvingAgainstBaseURL: false
+            ) else {
+                return nil
+            }
+            var queryItems = [URLQueryItem(name: "kind", value: "usage")]
+            if let beforeRevision {
+                queryItems.append(URLQueryItem(name: "before", value: String(beforeRevision)))
+            }
+            if let snapshotRevision {
+                queryItems.append(URLQueryItem(name: "revision", value: String(snapshotRevision)))
+            }
+            components.queryItems = queryItems
+            guard let url = components.url else { return nil }
+
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.timeoutInterval = 20
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("Aurelix-macOS/\(clientVersion)", forHTTPHeaderField: "User-Agent")
+            request.setValue(clientVersion, forHTTPHeaderField: "X-Client-Version")
+            request.setValue(contractVersion, forHTTPHeaderField: "X-Contract-Version")
+            request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+
+            let (data, http) = try await transport.data(for: request)
+            if http.statusCode == 404 {
+                return nil
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                throw Self.mapHTTPError(statusCode: http.statusCode, body: data)
+            }
+
+            let dto: TrafficAccountDTO
+            do {
+                dto = try ContractJSONCoding.makeDecoder().decode(TrafficAccountDTO.self, from: data)
+            } catch {
+                throw AurelixServiceError.decodingError(error.localizedDescription)
+            }
+
+            if snapshotRevision == nil {
+                snapshotRevision = dto.revision
+            }
+
+            let pageUsage = dto.entries.compactMap { $0.toUsageEntry() }
+            collected.append(contentsOf: pageUsage)
+
+            guard dto.hasMore == true, !dto.entries.isEmpty else {
+                break
+            }
+            if let earliestPeriod,
+               let oldestPeriod = dto.entries.compactMap(\.period).min(),
+               oldestPeriod < earliestPeriod {
+                break
+            }
+            guard let minRevision = dto.entries.compactMap(\.revision).min(), minRevision > 1 else {
+                break
+            }
+            beforeRevision = minRevision
+        }
+
+        return collected
+    }
+
     public func fetchDevices(accessToken: String) async throws -> [ClientDevice] {
         let request = try makeRequest(
             method: "GET",

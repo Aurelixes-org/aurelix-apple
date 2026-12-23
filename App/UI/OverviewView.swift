@@ -537,8 +537,8 @@ struct OverviewView: View {
                             text: isAvailable
                                 ? i18n.text(.trafficPackAvailableBadge)
                                 : i18n.text(.trafficPackDepletedBadge),
-                            foreground: isAvailable ? AurelixTheme.success : AurelixTheme.inkMuted,
-                            background: isAvailable ? AurelixTheme.successBg : AurelixTheme.surfaceControl
+                            foreground: isAvailable ? AurelixTheme.success : AurelixTheme.danger,
+                            background: isAvailable ? AurelixTheme.successBg : AurelixTheme.dangerBg
                         )
                     }
 
@@ -552,24 +552,17 @@ struct OverviewView: View {
                 Text(i18n.format(.planRemainingFormat, ByteCountDisplayFormatter.formatBytes(pack.remainingBytes)))
                     .font(.system(size: 12.5, weight: .medium, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(isAvailable ? AurelixTheme.accentText : AurelixTheme.inkMuted)
+                    .foregroundStyle(isAvailable ? AurelixTheme.accentText : AurelixTheme.danger)
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(AurelixTheme.surfaceControl)
-                        Capsule()
-                            .fill(
-                                !isAvailable
-                                    ? AurelixTheme.ruleStrong
-                                    : (pack.usageFraction > 0.85 ? AurelixTheme.warning : AurelixTheme.accent)
-                            )
-                            .frame(width: pack.usedBytes > 0 ? max(6, geo.size.width * pack.usageFraction) : 0)
-                    }
-                }
-                .frame(height: 6)
+                quotaProgressBar(
+                    fraction: pack.usageFraction,
+                    hasUsage: pack.usedBytes > 0,
+                    fillColor: !isAvailable
+                        ? AurelixTheme.danger
+                        : (pack.usageFraction > 0.85 ? AurelixTheme.warning : AurelixTheme.accent)
+                )
 
                 HStack {
                     Text(
@@ -583,6 +576,7 @@ struct OverviewView: View {
                     Spacer()
                     Text(i18n.format(.planRemainingFormat, ByteCountDisplayFormatter.formatBytes(pack.remainingBytes)))
                         .monospacedDigit()
+                        .foregroundStyle(isAvailable ? AurelixTheme.inkMuted : AurelixTheme.danger)
                 }
                 .font(.system(size: 11.5, design: .monospaced))
                 .foregroundStyle(AurelixTheme.inkMuted)
@@ -604,7 +598,12 @@ struct OverviewView: View {
             return false
         }()
 
-        let quota = quotaMetrics(for: plan, isSyncedActive: isSyncedActive)
+        let trafficAccount = accountStore.trafficAccount
+        let quota = plan.quotaBreakdown(
+            trafficPackDebitedBytes: accountStore.currentMonthTrafficPackDebitedBytes(for: plan.membershipId),
+            trafficAccount: trafficAccount,
+            fallbackUserInfo: isSyncedActive ? accountStore.activeProfile?.userInfo : nil
+        )
         let displayPlanName = (!i18n.isChinese && !(plan.planNameEn?.isEmpty ?? true))
             ? (plan.planNameEn ?? plan.planName)
             : plan.planName
@@ -701,64 +700,101 @@ struct OverviewView: View {
             }
 
             if let quota {
-                VStack(alignment: .leading, spacing: 7) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(AurelixTheme.surfaceControl)
-                            Capsule()
-                                .fill(
-                                    (plan.isQuotaExhausted || quota.fraction >= 1.0)
-                                        ? AurelixTheme.danger
-                                        : (quota.fraction > 0.85 ? AurelixTheme.warning : AurelixTheme.accent)
-                                )
-                                .frame(width: max(6, geo.size.width * quota.fraction))
-                        }
+                let hasTrafficPackReserve = (trafficAccount?.balanceBytes ?? 0) > 0
+                let baseFillColor: Color = {
+                    if plan.isQuotaExhausted || (quota.isBaseExhausted && !hasTrafficPackReserve) {
+                        return AurelixTheme.danger
                     }
-                    .frame(height: 6)
+                    if quota.isBaseExhausted || quota.baseUsageFraction > 0.85 {
+                        return AurelixTheme.warning
+                    }
+                    return AurelixTheme.accent
+                }()
+                let baseExhaustedTextColor: Color = (plan.isQuotaExhausted || !hasTrafficPackReserve)
+                    ? AurelixTheme.danger
+                    : AurelixTheme.warning
 
-                    HStack {
-                        Text(
-                            i18n.format(
-                                .planUsedFormat,
-                                ByteCountDisplayFormatter.formatBytes(quota.used),
-                                ByteCountDisplayFormatter.formatBytes(quota.total)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(i18n.text(.planBaseTrafficLabel))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(AurelixTheme.inkSecondary)
+
+                        Spacer()
+
+                        HStack(spacing: 6) {
+                            Text(
+                                i18n.format(
+                                    .planUsedFormat,
+                                    ByteCountDisplayFormatter.formatBytes(quota.baseUsedBytes),
+                                    ByteCountDisplayFormatter.formatBytes(quota.baseTotalBytes)
+                                )
                             )
-                        )
+                            .foregroundStyle(quota.isBaseExhausted ? baseExhaustedTextColor : AurelixTheme.ink)
+
+                            Text("·")
+                                .foregroundStyle(AurelixTheme.ruleStrong)
+
+                            Text(
+                                quota.isBaseExhausted
+                                    ? i18n.text(.planQuotaDepletedLabel)
+                                    : i18n.format(.planRemainingFormat, ByteCountDisplayFormatter.formatBytes(quota.baseRemainingBytes))
+                            )
+                            .foregroundStyle(quota.isBaseExhausted ? baseExhaustedTextColor : AurelixTheme.inkMuted)
+                        }
+                        .font(.system(size: 11.5, design: .monospaced))
                         .monospacedDigit()
+                    }
+
+                    quotaProgressBar(
+                        fraction: quota.baseUsageFraction,
+                        hasUsage: quota.baseUsedBytes > 0,
+                        fillColor: baseFillColor
+                    )
+
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        HStack(spacing: i18n.isChinese ? 0 : 4) {
+                            Text(
+                                i18n.format(
+                                    .planTotalUsedFormat,
+                                    ByteCountDisplayFormatter.formatBytes(quota.displayTotalUsedBytes)
+                                )
+                            )
+                            .foregroundStyle(AurelixTheme.inkMuted)
+
+                            if quota.trafficPackUsedBytes > 0 {
+                                Button {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        selectedPlanTab = .trafficPacks
+                                    }
+                                } label: {
+                                    Text(
+                                        i18n.format(
+                                            .planTotalBreakdownFormat,
+                                            ByteCountDisplayFormatter.formatBytes(quota.baseUsedBytes),
+                                            ByteCountDisplayFormatter.formatBytes(quota.trafficPackUsedBytes)
+                                        )
+                                    )
+                                    .foregroundStyle(AurelixTheme.inkSecondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help(i18n.text(.planTabTrafficPacks))
+                            }
+                        }
 
                         Spacer()
 
                         if let usage = plan.usage {
-                            Text("↑ \(ByteCountDisplayFormatter.formatBytes(usage.billedUplinkBytes))  ↓ \(ByteCountDisplayFormatter.formatBytes(usage.billedDownlinkBytes))")
-                                .monospacedDigit()
-                        } else {
-                            let remaining = max(0, quota.total - quota.used)
-                            Text(i18n.format(.planRemainingFormat, ByteCountDisplayFormatter.formatBytes(remaining)))
-                                .monospacedDigit()
+                            let directions = quota.displayDirections(
+                                rawUplink: usage.billedUplinkBytes,
+                                rawDownlink: usage.billedDownlinkBytes
+                            )
+                            Text("↑ \(ByteCountDisplayFormatter.formatBytes(directions.uplink))  ↓ \(ByteCountDisplayFormatter.formatBytes(directions.downlink))")
+                                .foregroundStyle(AurelixTheme.inkMuted)
                         }
                     }
                     .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(AurelixTheme.inkMuted)
-
-                    if quota.used > quota.total {
-                        let overage = quota.used - quota.total
-                        let hasTrafficPacks = !(accountStore.trafficAccount?.entries.isEmpty ?? true)
-                            || (accountStore.trafficAccount?.balanceBytes ?? 0) > 0
-                        HStack(spacing: 6) {
-                            Image(systemName: "bolt.batteryblock.fill")
-                                .font(.system(size: 11))
-                            Text(
-                                i18n.format(
-                                    hasTrafficPacks ? .planOverageTrafficPackFormat : .planOverageBaseFormat,
-                                    ByteCountDisplayFormatter.formatBytes(overage)
-                                )
-                            )
-                            .font(.system(size: 11.5, weight: .medium))
-                        }
-                        .foregroundStyle(AurelixTheme.warning)
-                        .padding(.top, 2)
-                    }
+                    .monospacedDigit()
                 }
             }
 
@@ -983,16 +1019,17 @@ struct OverviewView: View {
         return "\(count)"
     }
 
-    private func quotaMetrics(for plan: SubscriptionPlan, isSyncedActive: Bool) -> (used: Int64, total: Int64, fraction: Double)? {
-        if let total = plan.monthlyTrafficBytes, total > 0 {
-            let used = plan.usedTrafficBytes ?? plan.usage?.billedTotalBytes ?? 0
-            let fraction = min(1.0, max(0.0, Double(used) / Double(total)))
-            return (used, total, fraction)
+    private func quotaProgressBar(fraction: Double, hasUsage: Bool, fillColor: Color) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(AurelixTheme.surfaceControl)
+                Capsule()
+                    .fill(fillColor)
+                    .frame(width: hasUsage ? max(6, geo.size.width * fraction) : 0)
+            }
         }
-        if isSyncedActive, let userInfo = accountStore.activeProfile?.userInfo, userInfo.total > 0 {
-            return (userInfo.usedBytes, userInfo.total, userInfo.usageFraction)
-        }
-        return nil
+        .frame(height: 6)
     }
 
     private var isProtected: Bool {

@@ -121,8 +121,10 @@ enum I18nKey {
     case planSyncDone
     case planUsedFormat
     case planRemainingFormat
-    case planOverageTrafficPackFormat
-    case planOverageBaseFormat
+    case planBaseTrafficLabel
+    case planTotalUsedFormat
+    case planTotalBreakdownFormat
+    case planQuotaDepletedLabel
     case planDevicesLimitFormat
     case planDevicesUnlimitedFormat
     case planDevicesEmpty
@@ -355,8 +357,10 @@ enum I18nCatalog {
         case .planSyncDone: return "同步成功"
         case .planUsedFormat: return "已用 %@ / %@"
         case .planRemainingFormat: return "剩余 %@"
-        case .planOverageTrafficPackFormat: return "超出套餐额度 +%@（已抵扣流量包）"
-        case .planOverageBaseFormat: return "超出基础套餐额度 +%@"
+        case .planBaseTrafficLabel: return "套餐包含流量"
+        case .planTotalUsedFormat: return "本月总流量 %@"
+        case .planTotalBreakdownFormat: return "（套餐 %@ + 流量包 %@）"
+        case .planQuotaDepletedLabel: return "已用尽"
         case .planDevicesLimitFormat: return "设备 %d/%d"
         case .planDevicesUnlimitedFormat: return "设备 %d · 不限"
         case .planDevicesEmpty: return "该套餐暂未绑定设备，连接时将自动绑定本机。"
@@ -589,8 +593,10 @@ enum I18nCatalog {
         case .planSyncDone: return "Synced"
         case .planUsedFormat: return "Used %@ / %@"
         case .planRemainingFormat: return "Remaining %@"
-        case .planOverageTrafficPackFormat: return "Over base plan +%@ (using traffic pack)"
-        case .planOverageBaseFormat: return "Over base plan +%@"
+        case .planBaseTrafficLabel: return "Plan Traffic"
+        case .planTotalUsedFormat: return "Total %@"
+        case .planTotalBreakdownFormat: return "(Plan %@ + Pack %@)"
+        case .planQuotaDepletedLabel: return "Depleted"
         case .planDevicesLimitFormat: return "Devices %d/%d"
         case .planDevicesUnlimitedFormat: return "Devices %d · Unlimited"
         case .planDevicesEmpty: return "No devices bound to this plan yet. Connecting will bind this Mac automatically."

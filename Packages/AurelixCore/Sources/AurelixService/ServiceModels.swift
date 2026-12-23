@@ -507,6 +507,106 @@ public struct SubscriptionPlan: Codable, Sendable, Equatable, Identifiable {
         guard let deviceLimit, deviceLimit > 0 else { return nil }
         return deviceLimit
     }
+
+    /// Separates base plan quota usage from traffic pack deduction, clamping any
+    /// quota-reconcile grace-window overspill to actual traffic pack usage.
+    ///
+    /// - Parameters:
+    ///   - trafficPackDebitedBytes: Exact traffic pack bytes deducted for this membership in its
+    ///     current billing period (from `GET /v1/client/traffic?kind=usage`). When `nil`, falls
+    ///     back to `trafficAccount?.usedBytes ?? 0`.
+    ///   - trafficAccount: Fallback account summary used only when `trafficPackDebitedBytes == nil`.
+    ///   - fallbackUserInfo: Fallback `subscription-userinfo` when `monthlyTrafficBytes` is absent.
+    public func quotaBreakdown(
+        trafficPackDebitedBytes: Int64? = nil,
+        trafficAccount: TrafficAccountSummary? = nil,
+        fallbackUserInfo: SubscriptionUserInfo? = nil
+    ) -> PlanQuotaBreakdown? {
+        let packUsedCap = trafficPackDebitedBytes ?? trafficAccount?.usedBytes ?? 0
+        if let total = monthlyTrafficBytes, total > 0 {
+            let used = usedTrafficBytes ?? usage?.billedTotalBytes ?? 0
+            return PlanQuotaBreakdown(
+                baseTotalBytes: total,
+                rawTotalUsedBytes: used,
+                trafficPackUsedCapBytes: packUsedCap
+            )
+        }
+        if let userInfo = fallbackUserInfo, userInfo.total > 0 {
+            return PlanQuotaBreakdown(
+                baseTotalBytes: userInfo.total,
+                rawTotalUsedBytes: userInfo.usedBytes,
+                trafficPackUsedCapBytes: packUsedCap
+            )
+        }
+        return nil
+    }
+}
+
+/// Separates a plan's base monthly quota usage from traffic pack deduction.
+/// Any grace-window overspill beyond `baseTotalBytes + trafficPackUsedCapBytes` is clamped
+/// so displayed totals stay within the user's actual plan + traffic pack allowance.
+public struct PlanQuotaBreakdown: Sendable, Equatable {
+    public let baseTotalBytes: Int64
+    public let rawTotalUsedBytes: Int64
+    public let trafficPackUsedCapBytes: Int64
+
+    public init(
+        baseTotalBytes: Int64,
+        rawTotalUsedBytes: Int64,
+        trafficPackUsedCapBytes: Int64 = 0
+    ) {
+        self.baseTotalBytes = max(0, baseTotalBytes)
+        self.rawTotalUsedBytes = max(0, rawTotalUsedBytes)
+        self.trafficPackUsedCapBytes = max(0, trafficPackUsedCapBytes)
+    }
+
+    /// Bytes counted against the plan's included quota, clamped to `[0, baseTotalBytes]`.
+    public var baseUsedBytes: Int64 {
+        min(rawTotalUsedBytes, baseTotalBytes)
+    }
+
+    /// Remaining bytes inside the plan's included quota.
+    public var baseRemainingBytes: Int64 {
+        max(0, baseTotalBytes - baseUsedBytes)
+    }
+
+    /// Fraction in `[0, 1]` of the plan's included quota consumed.
+    public var baseUsageFraction: Double {
+        guard baseTotalBytes > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(baseUsedBytes) / Double(baseTotalBytes)))
+    }
+
+    /// True once usage reaches or exceeds the plan's included quota.
+    public var isBaseExhausted: Bool {
+        baseTotalBytes > 0 && baseUsedBytes >= baseTotalBytes
+    }
+
+    /// Usage deducted from traffic packs for this plan, capped by actual account traffic pack usage
+    /// so grace-window overspill before cutoff is not shown as phantom fractional overage.
+    public var trafficPackUsedBytes: Int64 {
+        let rawOverage = max(0, rawTotalUsedBytes - baseTotalBytes)
+        return min(rawOverage, trafficPackUsedCapBytes)
+    }
+
+    /// Displayed total usage for this period (`baseUsedBytes + trafficPackUsedBytes`).
+    public var displayTotalUsedBytes: Int64 {
+        baseUsedBytes + trafficPackUsedBytes
+    }
+
+    /// Proportionally clamps uplink/downlink when grace-window overspill is trimmed so
+    /// `uplink + downlink == displayTotalUsedBytes`.
+    public func displayDirections(rawUplink: Int64, rawDownlink: Int64) -> (uplink: Int64, downlink: Int64) {
+        let up = max(0, rawUplink)
+        let down = max(0, rawDownlink)
+        let rawSum = up + down
+        guard rawSum > displayTotalUsedBytes, rawSum > 0 else {
+            return (up, down)
+        }
+        let ratio = Double(displayTotalUsedBytes) / Double(rawSum)
+        let cappedUp = min(displayTotalUsedBytes, Int64((Double(up) * ratio).rounded()))
+        let cappedDown = max(0, displayTotalUsedBytes - cappedUp)
+        return (cappedUp, cappedDown)
+    }
 }
 
 public struct TrafficPackEntry: Codable, Sendable, Equatable, Identifiable {
@@ -546,6 +646,73 @@ public struct TrafficAccountSummary: Codable, Sendable, Equatable {
     public init(balanceBytes: Int64, entries: [TrafficPackEntry]) {
         self.balanceBytes = max(0, balanceBytes)
         self.entries = entries
+    }
+
+    /// Total capacity across purchased traffic packs (falls back to `balanceBytes` if entries are absent).
+    public var totalBytes: Int64 {
+        let entriesTotal = entries.reduce(Int64(0)) { $0 + $1.deltaBytes }
+        return max(entriesTotal, balanceBytes)
+    }
+
+    /// Total bytes consumed from the account traffic pack pool.
+    public var usedBytes: Int64 {
+        max(0, totalBytes - balanceBytes)
+    }
+
+    /// Usage fraction in `[0, 1]` across the traffic pack pool.
+    public var usageFraction: Double {
+        guard totalBytes > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(usedBytes) / Double(totalBytes)))
+    }
+
+    /// True when the account has purchased traffic packs or a non-zero remaining balance.
+    public var hasTrafficPacks: Bool {
+        totalBytes > 0 || !entries.isEmpty
+    }
+}
+
+/// A single traffic-pack debit ledger entry (`kind == "usage"`) scoped to a membership and billing month.
+public struct TrafficUsageEntry: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { operationId }
+
+    public let operationId: String
+    public let revision: Int
+    public let membershipId: String
+    public let period: String
+    /// Positive bytes deducted from the account's traffic pack pool (excludes waived grace overspill).
+    public let debitedBytes: Int64
+    public let createdAt: Date
+
+    public init(
+        operationId: String,
+        revision: Int,
+        membershipId: String,
+        period: String,
+        debitedBytes: Int64,
+        createdAt: Date
+    ) {
+        self.operationId = operationId
+        self.revision = revision
+        self.membershipId = membershipId
+        self.period = period
+        self.debitedBytes = max(0, debitedBytes)
+        self.createdAt = createdAt
+    }
+
+    /// Aggregates total traffic pack bytes deducted for each membership in its target `YYYY-MM` period.
+    public static func debitedBytesByMembership(
+        from entries: [TrafficUsageEntry],
+        periodsByMembership: [String: String]
+    ) -> [String: Int64] {
+        var totals: [String: Int64] = [:]
+        for entry in entries {
+            guard let expectedPeriod = periodsByMembership[entry.membershipId],
+                  entry.period == expectedPeriod else {
+                continue
+            }
+            totals[entry.membershipId, default: 0] += entry.debitedBytes
+        }
+        return totals
     }
 }
 
