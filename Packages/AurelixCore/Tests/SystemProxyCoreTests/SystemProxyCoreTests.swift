@@ -215,6 +215,21 @@ final class SystemProxyCoreTests: XCTestCase {
         XCTAssertEqual(liveProxy.socks, ProxyEndpointConfig(enabled: true, host: "127.0.0.1", port: 7890))
         XCTAssertEqual(try backend.readDNSServers(for: "Wi-Fi"), SystemProxyDefaults.tunDNSServers)
     }
+
+    func testMacOSBackendFastSystemConfigurationReads() throws {
+        let backend = MacOSNetworkSetupBackend()
+        let start = CFAbsoluteTimeGetCurrent()
+        let services = try backend.activeNetworkServices()
+        XCTAssertFalse(services.isEmpty)
+        for service in services {
+            let proxyState = try backend.readProxyState(for: service)
+            XCTAssertEqual(proxyState.serviceName, service)
+            _ = try backend.readDNSServers(for: service)
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        // SystemConfiguration in-process reads must stay well under 250ms (vs ~1.3s via networksetup).
+        XCTAssertLessThan(elapsedMs, 250.0, "Expected fast SCPreferences reads, took \(elapsedMs)ms")
+    }
 }
 
 private final class MockSystemProxyBackend: SystemProxyBackend, @unchecked Sendable {

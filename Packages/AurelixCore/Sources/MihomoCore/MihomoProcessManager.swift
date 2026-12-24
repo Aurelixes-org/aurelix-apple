@@ -249,7 +249,7 @@ public actor MihomoProcessManager {
                     return version
                 }
             }
-            try await Task.sleep(nanoseconds: 100_000_000)
+            try await Task.sleep(nanoseconds: 20_000_000)
         }
 
         if !proc.isRunning {

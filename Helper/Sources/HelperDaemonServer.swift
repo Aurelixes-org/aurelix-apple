@@ -254,7 +254,7 @@ final class HelperDaemonServer {
                 socketReady = true
                 break
             }
-            usleep(100_000)
+            usleep(20_000)
         }
 
         guard socketReady else {

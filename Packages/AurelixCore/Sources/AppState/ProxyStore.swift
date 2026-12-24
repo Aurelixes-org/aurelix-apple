@@ -125,23 +125,87 @@ public final class ProxyStore: ObservableObject {
         }
     }
 
+    /// Single-pass post-start synchronization: fetches `/proxies` once, pushes any saved
+    /// offline node selections that differ from Mihomo's defaults, updates local state
+    /// without a redundant second `GET /proxies`, and ensures `GLOBAL` routes via `Proxy`.
+    public func syncAfterKernelStart(using client: MihomoClient) async {
+        isLoading = true
+        defer { isLoading = false }
+
+        guard let response = try? await client.getProxies() else { return }
+
+        var proxies = response.proxies
+        var pendingSelections: [(groupName: String, proxyName: String)] = []
+        for (groupName, proxyName) in selectedProxiesByGroup {
+            guard let group = proxies[groupName],
+                  let members = group.all,
+                  members.contains(proxyName),
+                  group.now != proxyName else {
+                continue
+            }
+            pendingSelections.append((groupName, proxyName))
+        }
+
+        if !pendingSelections.isEmpty {
+            let appliedGroups = await withTaskGroup(of: (String, String)?.self) { group in
+                for item in pendingSelections {
+                    group.addTask {
+                        do {
+                            try await client.selectProxy(group: item.groupName, proxy: item.proxyName)
+                            return item
+                        } catch {
+                            return nil
+                        }
+                    }
+                }
+                var applied: [(String, String)] = []
+                for await result in group {
+                    if let result {
+                        applied.append(result)
+                    }
+                }
+                return applied
+            }
+
+            for (groupName, proxyName) in appliedGroups {
+                if let existing = proxies[groupName] {
+                    proxies[groupName] = MihomoProxyNode(
+                        name: existing.name,
+                        type: existing.type,
+                        now: proxyName,
+                        all: existing.all,
+                        alive: existing.alive,
+                        history: existing.history
+                    )
+                }
+            }
+        }
+
+        applyProxiesSnapshot(proxies)
+        await ensureGlobalGroupUsesProxy(using: client)
+    }
+
     public func refresh(using client: MihomoClient) async throws {
         isLoading = true
         defer { isLoading = false }
 
         let response = try await client.getProxies()
-        nodesByName = response.proxies
+        applyProxiesSnapshot(response.proxies)
+    }
 
-        var discoveredGroups = response.proxies.values.filter { node in
+    private func applyProxiesSnapshot(_ proxies: [String: MihomoProxyNode]) {
+        nodesByName = proxies
+
+        var discoveredGroups = proxies.values.filter { node in
             node.isGroup && node.name != "GLOBAL"
         }
         discoveredGroups = sortGroups(discoveredGroups)
-        if let globalGroup = response.proxies["GLOBAL"], globalGroup.isGroup {
+        if let globalGroup = proxies["GLOBAL"], globalGroup.isGroup {
             discoveredGroups.append(globalGroup)
         }
         groups = discoveredGroups
 
-        for (name, node) in response.proxies {
+        for (name, node) in proxies {
             if let delay = node.latestDelay, delay > 0 {
                 delays[name] = delay
             }

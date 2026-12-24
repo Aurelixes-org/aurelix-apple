@@ -100,6 +100,7 @@ public final class AppStore: ObservableObject {
     private var errorDismissTask: Task<Void, Never>?
     private var recoveredNoticeDismissTask: Task<Void, Never>?
     private var connectionGuardTask: Task<Void, Never>?
+    private var backgroundBindTask: Task<Void, Never>?
 
     /// Active-connection heartbeat interval (30 seconds) to detect remote device unbind / plan expiration.
     private static let connectionGuardIntervalSeconds: UInt64 = 30
@@ -197,9 +198,7 @@ public final class AppStore: ObservableObject {
 
             trafficStore.startStreaming(using: userMihomoClient)
             logStore.startStreaming(using: userMihomoClient, level: logLevel)
-            await proxyStore.applySavedSelections(using: userMihomoClient)
-            try? await proxyStore.refresh(using: userMihomoClient)
-            await proxyStore.ensureGlobalGroupUsesProxy(using: userMihomoClient)
+            await proxyStore.syncAfterKernelStart(using: userMihomoClient)
         } catch {
             lifecycleState = .failed(error.localizedDescription)
             lastErrorNotice = AppNoticeMapper.map(error)
@@ -260,15 +259,6 @@ public final class AppStore: ObservableObject {
             )
 
             let version = try await waitForKernelReady(client: privilegedMihomoClient, timeout: 6.0)
-            if enableTun {
-                // Point active macOS network services to 198.18.0.2 so LAN/IPv6 router DNS
-                // never bypasses Mihomo's TUN dns-hijack (e.g. terminal curl resolving poisoned IPs).
-                do {
-                    try await systemProxyManager.enableTunDNS()
-                } catch {
-                    logStore.append(level: "warning", message: "TUN DNS takeover failed: \(error.localizedDescription)")
-                }
-            }
             tunModeEnabled = enableTun
             lifecycleState = .running(mode: .privileged, version: version.version)
             logStore.append(
@@ -278,9 +268,22 @@ public final class AppStore: ObservableObject {
 
             trafficStore.startStreaming(using: privilegedMihomoClient)
             logStore.startStreaming(using: privilegedMihomoClient, level: logLevel)
-            await proxyStore.applySavedSelections(using: privilegedMihomoClient)
-            try? await proxyStore.refresh(using: privilegedMihomoClient)
-            await proxyStore.ensureGlobalGroupUsesProxy(using: privilegedMihomoClient)
+
+            // Run TUN DNS takeover and initial proxy synchronization concurrently
+            // to avoid serializing networksetup writes behind UDS proxy queries.
+            let proxySyncTask = Task { @MainActor in
+                await self.proxyStore.syncAfterKernelStart(using: self.privilegedMihomoClient)
+            }
+            if enableTun {
+                // Point active macOS network services to 198.18.0.2 so LAN/IPv6 router DNS
+                // never bypasses Mihomo's TUN dns-hijack (e.g. terminal curl resolving poisoned IPs).
+                do {
+                    try await systemProxyManager.enableTunDNS()
+                } catch {
+                    logStore.append(level: "warning", message: "TUN DNS takeover failed: \(error.localizedDescription)")
+                }
+            }
+            await proxySyncTask.value
             return true
         } catch {
             tunModeEnabled = false
@@ -293,6 +296,8 @@ public final class AppStore: ObservableObject {
 
     public func stopKernel() async {
         stopConnectionGuard()
+        backgroundBindTask?.cancel()
+        backgroundBindTask = nil
         let wasPrivileged = isRunningPrivilegedKernel || tunModeEnabled
         lifecycleState = .stopping
         if systemProxyEnabled {
@@ -416,9 +421,7 @@ public final class AppStore: ObservableObject {
                     lifecycleState = .running(mode: execMode, version: version.version)
                     trafficStore.startStreaming(using: client)
                     logStore.startStreaming(using: client, level: logLevel)
-                    await proxyStore.applySavedSelections(using: client)
-                    try await proxyStore.refresh(using: client)
-                    await proxyStore.ensureGlobalGroupUsesProxy(using: client)
+                    await proxyStore.syncAfterKernelStart(using: client)
                     logStore.append(level: "info", message: "Hot-reloaded profile '\(profile.name)'.")
                 } catch {
                     // Never leave lifecycleState stuck in .reloading.
@@ -684,9 +687,7 @@ public final class AppStore: ObservableObject {
             lifecycleState = .running(mode: .privileged, version: version.version)
             trafficStore.startStreaming(using: privilegedMihomoClient)
             logStore.startStreaming(using: privilegedMihomoClient, level: logLevel)
-            await proxyStore.applySavedSelections(using: privilegedMihomoClient)
-            try? await proxyStore.refresh(using: privilegedMihomoClient)
-            await proxyStore.ensureGlobalGroupUsesProxy(using: privilegedMihomoClient)
+            await proxyStore.syncAfterKernelStart(using: privilegedMihomoClient)
         }
     }
 
@@ -770,7 +771,17 @@ public final class AppStore: ObservableObject {
             }
         }
 
-        // Bind current device HWID to this plan (idempotent if already bound; enforces per-plan deviceLimit)
+        // If this Mac is already known to be bound to this plan from the latest account sync,
+        // connect immediately without blocking on a cold network RTT and re-verify in the background.
+        let alreadyBoundLocally = accountStore
+            .devices(for: plan.membershipId)
+            .contains(where: \.isCurrent)
+        if alreadyBoundLocally {
+            verifyDeviceBindingInBackground(for: plan)
+            return true
+        }
+
+        // First-time or post-unbind connection: synchronously bind HWID to enforce per-plan deviceLimit.
         do {
             _ = try await accountStore.bindCurrentDevice(to: plan.membershipId)
             return true
@@ -786,6 +797,32 @@ public final class AppStore: ObservableObject {
         } catch {
             lastErrorNotice = AppNoticeMapper.map(error)
             return false
+        }
+    }
+
+    private func verifyDeviceBindingInBackground(for plan: SubscriptionPlan) {
+        backgroundBindTask?.cancel()
+        backgroundBindTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await self.accountStore.bindCurrentDevice(to: plan.membershipId)
+            } catch AurelixServiceError.deviceLimitExceeded {
+                guard !Task.isCancelled,
+                      self.systemProxyEnabled || self.tunModeEnabled || self.lifecycleState.isRunning else {
+                    return
+                }
+                await self.disconnectDueToPolicy(
+                    .deviceLimitExceeded(planName: plan.planName, limit: plan.effectiveDeviceLimit)
+                )
+            } catch AurelixServiceError.membershipInactive {
+                guard !Task.isCancelled,
+                      self.systemProxyEnabled || self.tunModeEnabled || self.lifecycleState.isRunning else {
+                    return
+                }
+                await self.disconnectDueToPolicy(.autoDisconnectedPlanExpired)
+            } catch {
+                // Transient network glitches are ignored; the 30s connection guard continues to enforce policy.
+            }
         }
     }
 
@@ -1050,7 +1087,7 @@ public final class AppStore: ObservableObject {
             if let version = try? await client.getVersion() {
                 return version
             }
-            try await Task.sleep(nanoseconds: 120_000_000)
+            try await Task.sleep(nanoseconds: 20_000_000)
         }
         throw AurelixError.kernelNotReady
     }

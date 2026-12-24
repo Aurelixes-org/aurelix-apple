@@ -21,6 +21,10 @@ public struct MacOSNetworkSetupBackend: SystemProxyBackend {
     public init() {}
 
     public func activeNetworkServices() throws -> [String] {
+        if let scServices = Self.activeNetworkServicesFromSystemConfiguration(), !scServices.isEmpty {
+            return scServices
+        }
+
         var discovered: [String] = []
 
         if let primaryName = Self.primaryServiceNameFromSystemConfiguration() {
@@ -45,6 +49,10 @@ public struct MacOSNetworkSetupBackend: SystemProxyBackend {
     }
 
     public func readProxyState(for serviceName: String) throws -> NetworkServiceProxyState {
+        if let fastState = Self.readProxyStateFromSystemConfiguration(for: serviceName) {
+            return fastState
+        }
+
         let httpRaw = try runNetworksetup(["-getwebproxy", serviceName])
         let httpsRaw = try runNetworksetup(["-getsecurewebproxy", serviceName])
         let socksRaw = try runNetworksetup(["-getsocksfirewallproxy", serviceName])
@@ -71,26 +79,23 @@ public struct MacOSNetworkSetupBackend: SystemProxyBackend {
             }
         }
 
-        // HTTP proxy
+        // HTTP proxy (`-setwebproxy` sets server, port, and turns the proxy on in a single call)
         if state.http.enabled && !state.http.host.isEmpty && state.http.port > 0 {
             runBestEffort(["-setwebproxy", service, state.http.host, "\(state.http.port)"])
-            runBestEffort(["-setwebproxystate", service, "on"])
         } else {
             runBestEffort(["-setwebproxystate", service, "off"])
         }
 
-        // HTTPS proxy
+        // HTTPS proxy (`-setsecurewebproxy` sets server, port, and turns the proxy on in a single call)
         if state.https.enabled && !state.https.host.isEmpty && state.https.port > 0 {
             runBestEffort(["-setsecurewebproxy", service, state.https.host, "\(state.https.port)"])
-            runBestEffort(["-setsecurewebproxystate", service, "on"])
         } else {
             runBestEffort(["-setsecurewebproxystate", service, "off"])
         }
 
-        // SOCKS proxy
+        // SOCKS proxy (`-setsocksfirewallproxy` sets server, port, and turns the proxy on in a single call)
         if state.socks.enabled && !state.socks.host.isEmpty && state.socks.port > 0 {
             runBestEffort(["-setsocksfirewallproxy", service, state.socks.host, "\(state.socks.port)"])
-            runBestEffort(["-setsocksfirewallproxystate", service, "on"])
         } else {
             runBestEffort(["-setsocksfirewallproxystate", service, "off"])
         }
@@ -108,6 +113,9 @@ public struct MacOSNetworkSetupBackend: SystemProxyBackend {
     }
 
     public func readDNSServers(for serviceName: String) throws -> [String] {
+        if let fastDNS = Self.readDNSServersFromSystemConfiguration(for: serviceName) {
+            return fastDNS
+        }
         let raw = try runNetworksetup(["-getdnsservers", serviceName])
         return NetworkSetupOutputParser.parseDNSServers(raw)
     }
@@ -131,6 +139,172 @@ public struct MacOSNetworkSetupBackend: SystemProxyBackend {
     }
 
     // MARK: - Internals
+
+    private static func currentSetServices(prefs: SCPreferences) -> [SCNetworkService] {
+        if let currentSet = SCNetworkSetCopyCurrent(prefs),
+           let setServices = SCNetworkSetCopyServices(currentSet) as? [SCNetworkService] {
+            return setServices
+        }
+        return (SCNetworkServiceCopyAll(prefs) as? [SCNetworkService]) ?? []
+    }
+
+    private static func activeNetworkServicesFromSystemConfiguration() -> [String]? {
+        guard let prefs = SCPreferencesCreate(nil, "link.aurelixes.macos.proxy" as CFString, nil),
+              let store = SCDynamicStoreCreate(nil, "link.aurelixes.macos.proxy" as CFString, nil, nil) else {
+            return nil
+        }
+
+        let services = currentSetServices(prefs: prefs)
+        guard !services.isEmpty else { return nil }
+
+        let primaryServiceID: String? = {
+            if let ipv4 = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
+               let id = ipv4["PrimaryService"] as? String {
+                return id
+            }
+            if let ipv6 = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv6" as CFString) as? [String: Any],
+               let id = ipv6["PrimaryService"] as? String {
+                return id
+            }
+            return nil
+        }()
+
+        var activeWithLink: [String] = []
+        var primaryName: String?
+        var enabledLikely: [String] = []
+
+        for service in services {
+            guard SCNetworkServiceGetEnabled(service),
+                  let serviceID = SCNetworkServiceGetServiceID(service) as String?,
+                  let name = SCNetworkServiceGetName(service) as String?,
+                  !name.isEmpty else {
+                continue
+            }
+
+            // Skip virtual/VPN services that do not expose a standard Proxies protocol.
+            guard SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies) != nil else {
+                continue
+            }
+
+            if serviceID == primaryServiceID {
+                primaryName = name
+            }
+
+            let hasIPv4 = SCDynamicStoreCopyValue(store, "State:/Network/Service/\(serviceID)/IPv4" as CFString) != nil
+            let hasIPv6 = SCDynamicStoreCopyValue(store, "State:/Network/Service/\(serviceID)/IPv6" as CFString) != nil
+            if hasIPv4 || hasIPv6 {
+                if !activeWithLink.contains(name) {
+                    activeWithLink.append(name)
+                }
+            }
+
+            if isLikelyActiveService(name), !enabledLikely.contains(name) {
+                enabledLikely.append(name)
+            }
+        }
+
+        var ordered: [String] = []
+        if let primaryName {
+            ordered.append(primaryName)
+        }
+        for name in activeWithLink where !ordered.contains(name) {
+            ordered.append(name)
+        }
+
+        // If the Mac is currently offline (no active IPv4/IPv6 interface), fall back to
+        // likely physical interfaces so connecting still prepares Wi-Fi/Ethernet.
+        if ordered.isEmpty {
+            ordered = enabledLikely
+        }
+
+        return ordered.isEmpty ? nil : ordered
+    }
+
+    private static func findNetworkService(named serviceName: String, in prefs: SCPreferences) -> SCNetworkService? {
+        for service in currentSetServices(prefs: prefs) {
+            if let name = SCNetworkServiceGetName(service) as String?, name == serviceName {
+                return service
+            }
+        }
+        if let allServices = SCNetworkServiceCopyAll(prefs) as? [SCNetworkService] {
+            for service in allServices {
+                if let name = SCNetworkServiceGetName(service) as String?, name == serviceName {
+                    return service
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func readProxyStateFromSystemConfiguration(for serviceName: String) -> NetworkServiceProxyState? {
+        guard let prefs = SCPreferencesCreate(nil, "link.aurelixes.macos.proxy" as CFString, nil),
+              let service = findNetworkService(named: serviceName, in: prefs),
+              let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies) else {
+            return nil
+        }
+
+        let config = (SCNetworkProtocolGetConfiguration(proto) as? [String: Any]) ?? [:]
+
+        func boolValue(_ key: CFString) -> Bool {
+            if let num = config[key as String] as? NSNumber {
+                return num.intValue != 0
+            }
+            if let flag = config[key as String] as? Bool {
+                return flag
+            }
+            return false
+        }
+
+        func stringValue(_ key: CFString) -> String {
+            (config[key as String] as? String) ?? ""
+        }
+
+        func intValue(_ key: CFString) -> Int {
+            if let num = config[key as String] as? NSNumber {
+                return num.intValue
+            }
+            if let str = config[key as String] as? String, let parsed = Int(str) {
+                return parsed
+            }
+            return 0
+        }
+
+        let http = ProxyEndpointConfig(
+            enabled: boolValue(kSCPropNetProxiesHTTPEnable),
+            host: stringValue(kSCPropNetProxiesHTTPProxy),
+            port: intValue(kSCPropNetProxiesHTTPPort)
+        )
+        let https = ProxyEndpointConfig(
+            enabled: boolValue(kSCPropNetProxiesHTTPSEnable),
+            host: stringValue(kSCPropNetProxiesHTTPSProxy),
+            port: intValue(kSCPropNetProxiesHTTPSPort)
+        )
+        let socks = ProxyEndpointConfig(
+            enabled: boolValue(kSCPropNetProxiesSOCKSEnable),
+            host: stringValue(kSCPropNetProxiesSOCKSProxy),
+            port: intValue(kSCPropNetProxiesSOCKSPort)
+        )
+        let bypass = (config[kSCPropNetProxiesExceptionsList as String] as? [String]) ?? []
+
+        return NetworkServiceProxyState(
+            serviceName: serviceName,
+            http: http,
+            https: https,
+            socks: socks,
+            bypassDomains: bypass
+        )
+    }
+
+    private static func readDNSServersFromSystemConfiguration(for serviceName: String) -> [String]? {
+        guard let prefs = SCPreferencesCreate(nil, "link.aurelixes.macos.proxy" as CFString, nil),
+              let service = findNetworkService(named: serviceName, in: prefs),
+              let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeDNS) else {
+            return nil
+        }
+
+        let config = (SCNetworkProtocolGetConfiguration(proto) as? [String: Any]) ?? [:]
+        return (config[kSCPropNetDNSServerAddresses as String] as? [String]) ?? []
+    }
 
     private static func primaryServiceNameFromSystemConfiguration() -> String? {
         guard let store = SCDynamicStoreCreate(nil, "link.aurelixes.macos.proxy" as CFString, nil, nil),
