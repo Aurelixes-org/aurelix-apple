@@ -468,8 +468,8 @@ public final class AccountStore: ObservableObject {
     /// Executes an authenticated API operation with a single-flight 401 retry:
     /// if the endpoint rejects the current access token with `.unauthorized`, refreshes once
     /// (only when the rejected token still matches the cached token) and retries the operation.
-    private func withAuthorizedToken<T>(
-        _ operation: (String) async throws -> T
+    private func withAuthorizedToken<T: Sendable>(
+        _ operation: @MainActor (String) async throws -> T
     ) async throws -> T {
         let token = try await authManager.validAccessToken()
         do {
