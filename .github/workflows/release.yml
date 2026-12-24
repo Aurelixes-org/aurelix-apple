@@ -271,6 +271,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -283,6 +285,22 @@ jobs:
 
       - name: List collected artifacts
         run: ls -lh release-artifacts/
+
+      - name: Generate inline Sparkle release notes
+        shell: bash
+        run: |
+          CURRENT_TAG="v${{ needs.check-version.outputs.version }}"
+          PREV_TAG=$(git tag --list 'v*' --sort=-version:refname | grep -Fxv "$CURRENT_TAG" | head -n 1 || true)
+          if [[ -n "$PREV_TAG" ]]; then
+            echo "Collecting release notes from ${PREV_TAG}..HEAD"
+            git log --no-merges --pretty=format:'- %s' "${PREV_TAG}..HEAD" \
+              | grep -Ev '^- chore: bump version to ' > release-notes.txt || true
+          else
+            echo "No previous v* tag found; collecting recent commit subjects"
+            git log --no-merges -n 10 --pretty=format:'- %s' \
+              | grep -Ev '^- chore: bump version to ' > release-notes.txt || true
+          fi
+          cat release-notes.txt
 
       - name: Publish installers, appcast.xml, and prune old versions on Cloudflare R2
         env:
@@ -298,7 +316,7 @@ jobs:
             --version "v${{ needs.check-version.outputs.version }}" \
             --build "${{ needs.check-version.outputs.build }}" \
             --artifacts-dir ./release-artifacts \
-            --release-notes-url "https://github.com/${{ github.repository }}/releases/tag/v${{ needs.check-version.outputs.version }}" \
+            --release-notes-file ./release-notes.txt \
             --keep 10
 
       - name: Publish GitHub Release

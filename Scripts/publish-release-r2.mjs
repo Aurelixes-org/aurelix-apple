@@ -56,6 +56,57 @@ function decodeXml(str) {
     .replace(/&apos;/g, "'");
 }
 
+function escapeCdata(str) {
+  return String(str).replace(/]]>/g, "]]]]><![CDATA[>");
+}
+
+export function renderReleaseNotesHtml({ version, notesText = "" }) {
+  const cleanVersion = String(version || "").replace(/^v/i, "");
+  const lines = String(notesText || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => line.replace(/^[-*•]\s+/, "").trim())
+    .filter(Boolean);
+
+  const items =
+    lines.length > 0 ? lines : ["Bug fixes and stability improvements."];
+  const listHtml = items
+    .map((item) => `      <li>${escapeXml(item)}</li>`)
+    .join("\n");
+
+  return `<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0;
+    padding: 14px 16px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    font-size: 13px;
+    line-height: 1.55;
+    color: #1d1d1f;
+  }
+  h3 {
+    margin: 0 0 10px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  ul {
+    margin: 0;
+    padding-left: 18px;
+  }
+  li {
+    margin: 4px 0;
+  }
+  @media (prefers-color-scheme: dark) {
+    body { color: #f5f5f7; }
+  }
+</style>
+<h3>What&apos;s New in Aurelix ${escapeXml(cleanVersion)}</h3>
+<ul>
+${listHtml}
+</ul>`;
+}
+
 export function parseSemver(tag) {
   const clean = tag.replace(/^v/i, "");
   const match = clean.match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/);
@@ -159,6 +210,7 @@ export function buildAppcastXml({
   edSignature,
   minimumSystemVersion = DEFAULT_MIN_MACOS_VERSION,
   releaseNotesUrl,
+  releaseNotesHtml,
 }) {
   const cleanVersion = version.replace(/^v/i, "");
   const cleanBuild = String(build || cleanVersion);
@@ -178,9 +230,12 @@ export function buildAppcastXml({
     enclosureAttrs.push(`sparkle:edSignature="${escapeXml(edSignature.trim())}"`);
   }
 
-  const notesLine = releaseNotesUrl
-    ? `      <sparkle:releaseNotesLink>${escapeXml(releaseNotesUrl)}</sparkle:releaseNotesLink>\n`
-    : "";
+  let notesBlock = "";
+  if (releaseNotesHtml && releaseNotesHtml.trim()) {
+    notesBlock = `      <description><![CDATA[${escapeCdata(releaseNotesHtml.trim())}]]></description>\n`;
+  } else if (releaseNotesUrl && releaseNotesUrl.trim()) {
+    notesBlock = `      <sparkle:releaseNotesLink>${escapeXml(releaseNotesUrl.trim())}</sparkle:releaseNotesLink>\n`;
+  }
 
   return `<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -195,7 +250,7 @@ export function buildAppcastXml({
       <sparkle:version>${escapeXml(cleanBuild)}</sparkle:version>
       <sparkle:shortVersionString>${escapeXml(cleanVersion)}</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>${escapeXml(minimumSystemVersion)}</sparkle:minimumSystemVersion>
-${notesLine}      <enclosure ${enclosureAttrs.join(" ")} />
+${notesBlock}      <enclosure ${enclosureAttrs.join(" ")} />
     </item>
   </channel>
 </rss>
@@ -412,6 +467,16 @@ function runSelfTest() {
   ]);
   assert.equal(chosen?.name, "Aurelix-0.2.0-universal.zip");
 
+  const renderedNotes = renderReleaseNotesHtml({
+    version: "v0.2.0",
+    notesText: "- Fix proxy disconnect on session expiry & 401 retry\n- Handle ]]> safely",
+  });
+  assert.ok(renderedNotes.includes("What&apos;s New in Aurelix 0.2.0"));
+  assert.ok(renderedNotes.includes("<li>Fix proxy disconnect on session expiry &amp; 401 retry</li>"));
+
+  const fallbackNotes = renderReleaseNotesHtml({ version: "0.2.0", notesText: "" });
+  assert.ok(fallbackNotes.includes("Bug fixes and stability improvements."));
+
   const xml = buildAppcastXml({
     version: "v0.2.0",
     build: 12,
@@ -421,11 +486,25 @@ function runSelfTest() {
     archiveName: "Aurelix-0.2.0-universal.zip",
     archiveLength: 12345678,
     edSignature: sigFromSeed,
-    releaseNotesUrl: "https://github.com/Aurelixes-org/aurelix-apple/releases/tag/v0.2.0",
+    releaseNotesHtml: renderedNotes,
   });
   assert.ok(xml.includes("<sparkle:version>12</sparkle:version>"));
   assert.ok(xml.includes("<sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>"));
   assert.ok(xml.includes("<sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>"));
+  assert.ok(xml.includes("<description><![CDATA["));
+  assert.ok(!xml.includes("<sparkle:releaseNotesLink>"));
+  assert.ok(xml.includes("<li>Handle ]]&gt; safely</li>"));
+
+  const rawCdataXml = buildAppcastXml({
+    version: "0.2.0",
+    build: 12,
+    publicBaseUrl: "https://releases.aurelixes.com",
+    prefix: "macos",
+    archiveName: "Aurelix-0.2.0-universal.zip",
+    archiveLength: 12345678,
+    releaseNotesHtml: "<p>edge ]]> case</p>",
+  });
+  assert.ok(rawCdataXml.includes("]]]]><![CDATA[>"));
   assert.ok(
     xml.includes(
       'url="https://releases.aurelixes.com/macos/v0.2.0/Aurelix-0.2.0-universal.zip"',
@@ -454,10 +533,12 @@ async function main() {
   const artifactsDir = readArg("--artifacts-dir");
   const keep = Number(readArg("--keep") || DEFAULT_KEEP);
   const releaseNotesUrl = readArg("--release-notes-url") || "";
+  const releaseNotesFile = readArg("--release-notes-file");
+  const releaseNotesArg = readArg("--release-notes");
 
   if (!version || !artifactsDir) {
     console.error(
-      "Usage: node Scripts/publish-release-r2.mjs --version v0.1.0 --build 1 --artifacts-dir ./release-artifacts [--keep 10] [--release-notes-url <url>]",
+      "Usage: node Scripts/publish-release-r2.mjs --version v0.1.0 --build 1 --artifacts-dir ./release-artifacts [--keep 10] [--release-notes-file <path> | --release-notes <text> | --release-notes-url <url>]",
     );
     process.exit(1);
   }
@@ -516,6 +597,22 @@ async function main() {
     );
   }
 
+  let releaseNotesHtml = "";
+  if (releaseNotesFile) {
+    const rawNotes = fs.existsSync(releaseNotesFile)
+      ? fs.readFileSync(releaseNotesFile, "utf8")
+      : "";
+    releaseNotesHtml = renderReleaseNotesHtml({
+      version: cleanVersion,
+      notesText: rawNotes,
+    });
+  } else if (releaseNotesArg !== null) {
+    releaseNotesHtml = renderReleaseNotesHtml({
+      version: cleanVersion,
+      notesText: releaseNotesArg,
+    });
+  }
+
   const appcastXml = buildAppcastXml({
     version: cleanVersion,
     build,
@@ -525,6 +622,7 @@ async function main() {
     archiveLength: archive.size,
     edSignature,
     releaseNotesUrl: releaseNotesUrl || undefined,
+    releaseNotesHtml: releaseNotesHtml || undefined,
   });
   const appcastKey = `${cleanPrefix}/appcast.xml`;
   console.log(`[publish-r2] Uploading ${appcastKey} (archive: ${archive.name}, build: ${build})`);
