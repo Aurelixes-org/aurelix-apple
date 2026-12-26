@@ -9,6 +9,8 @@ struct ConnectionsView: View {
     @EnvironmentObject private var i18n: I18nStore
 
     @State private var searchText = ""
+    @State private var quickRuleFeedback: String?
+    @State private var feedbackDismissTask: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,6 +26,18 @@ struct ConnectionsView: View {
 
             toolbar
             Rectangle().fill(AurelixTheme.rule).frame(height: 1)
+
+            if let feedback = quickRuleFeedback {
+                VantageBannerNotice(
+                    icon: "checkmark.circle.fill",
+                    foreground: AurelixTheme.success,
+                    background: AurelixTheme.successBg,
+                    message: feedback,
+                    onDismiss: { quickRuleFeedback = nil }
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+            }
 
             if !appStore.lifecycleState.isRunning {
                 emptyState(
@@ -47,10 +61,24 @@ struct ConnectionsView: View {
                         ForEach(filteredConnections) { conn in
                             ConnectionRowView(
                                 connection: conn,
-                                closeHelp: i18n.text(.connectionsCloseHelp)
-                            ) {
-                                Task { await appStore.closeConnection(id: conn.id) }
-                            }
+                                closeHelp: i18n.text(.connectionsCloseHelp),
+                                quickRuleHelp: i18n.text(.connectionsQuickRuleHelp),
+                                directLabel: i18n.text(.rulesActionDirect),
+                                proxyLabel: i18n.text(.rulesActionProxy),
+                                rejectLabel: i18n.text(.rulesActionReject),
+                                domainSectionLabel: { domain in
+                                    i18n.format(.connectionsQuickRuleDomainFormat, domain)
+                                },
+                                ipSectionLabel: { ip in
+                                    i18n.format(.connectionsQuickRuleIPFormat, ip)
+                                },
+                                onAddQuickRule: { target, matchType, action in
+                                    applyQuickRule(target: target, matchType: matchType, action: action)
+                                },
+                                onClose: {
+                                    Task { await appStore.closeConnection(id: conn.id) }
+                                }
+                            )
                         }
                     }
                     .padding(16)
@@ -113,6 +141,35 @@ struct ConnectionsView: View {
                 || conn.rule.localizedCaseInsensitiveContains(query)
                 || (conn.rulePayload?.localizedCaseInsensitiveContains(query) ?? false)
                 || conn.chains.contains(where: { $0.localizedCaseInsensitiveContains(query) })
+        }
+    }
+
+    private func applyQuickRule(
+        target: String,
+        matchType: CustomRuleMatchType,
+        action: CustomRuleAction
+    ) {
+        Task {
+            if let rule = await appStore.addQuickRule(
+                rawInput: target,
+                preferredMatchType: matchType,
+                action: action,
+                closeMatchingConnections: true
+            ) {
+                let actionText: String
+                switch action {
+                case .direct: actionText = i18n.text(.rulesActionDirect)
+                case .proxy: actionText = i18n.text(.rulesActionProxy)
+                case .reject: actionText = i18n.text(.rulesActionReject)
+                }
+                quickRuleFeedback = i18n.format(.connectionsQuickRuleAppliedFormat, rule.value, actionText)
+                feedbackDismissTask?.cancel()
+                feedbackDismissTask = Task {
+                    try? await Task.sleep(for: .seconds(3.5))
+                    guard !Task.isCancelled else { return }
+                    quickRuleFeedback = nil
+                }
+            }
         }
     }
 
@@ -404,7 +461,34 @@ private struct TrafficSparklineCanvas: View {
 private struct ConnectionRowView: View {
     let connection: MihomoConnection
     let closeHelp: String
+    let quickRuleHelp: String
+    let directLabel: String
+    let proxyLabel: String
+    let rejectLabel: String
+    let domainSectionLabel: (String) -> String
+    let ipSectionLabel: (String) -> String
+    let onAddQuickRule: (String, CustomRuleMatchType, CustomRuleAction) -> Void
     let onClose: () -> Void
+
+    private var ruleHost: String? {
+        guard let host = connection.metadata.host?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !host.isEmpty else {
+            return nil
+        }
+        return host
+    }
+
+    private var ruleIP: String? {
+        guard let ip = connection.metadata.destinationIP?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !ip.isEmpty else {
+            return nil
+        }
+        return ip
+    }
+
+    private var hasQuickRuleTarget: Bool {
+        ruleHost != nil || ruleIP != nil
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -454,6 +538,22 @@ private struct ConnectionRowView: View {
             .font(.system(size: 11, design: .monospaced))
             .monospacedDigit()
 
+            if hasQuickRuleTarget {
+                Menu {
+                    quickRuleMenuItems
+                } label: {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AurelixTheme.inkMuted)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+                .help(quickRuleHelp)
+            }
+
             Button(action: onClose) {
                 Image(systemName: "xmark.circle")
                     .font(.system(size: 13))
@@ -469,6 +569,47 @@ private struct ConnectionRowView: View {
             RoundedRectangle(cornerRadius: AurelixTheme.cardRadius, style: .continuous)
                 .strokeBorder(AurelixTheme.rule, lineWidth: 1)
         )
+        .contextMenu {
+            if hasQuickRuleTarget {
+                quickRuleMenuItems
+                Divider()
+            }
+            Button(closeHelp, role: .destructive, action: onClose)
+        }
+    }
+
+    @ViewBuilder
+    private var quickRuleMenuItems: some View {
+        if let host = ruleHost {
+            let matchType: CustomRuleMatchType = CustomRuleInputParser.isValidIPv4(host)
+                ? .ipCIDR
+                : (CustomRuleInputParser.isValidIPv6(host) ? .ipCIDR6 : .domainSuffix)
+            Section(matchType.isIPRule ? ipSectionLabel(host) : domainSectionLabel(host)) {
+                Button(directLabel) {
+                    onAddQuickRule(host, matchType, .direct)
+                }
+                Button(proxyLabel) {
+                    onAddQuickRule(host, matchType, .proxy)
+                }
+                Button(rejectLabel) {
+                    onAddQuickRule(host, matchType, .reject)
+                }
+            }
+        }
+        if let ip = ruleIP, ip != ruleHost {
+            let ipMatchType: CustomRuleMatchType = CustomRuleInputParser.isValidIPv6(ip) ? .ipCIDR6 : .ipCIDR
+            Section(ipSectionLabel(ip)) {
+                Button(directLabel) {
+                    onAddQuickRule(ip, ipMatchType, .direct)
+                }
+                Button(proxyLabel) {
+                    onAddQuickRule(ip, ipMatchType, .proxy)
+                }
+                Button(rejectLabel) {
+                    onAddQuickRule(ip, ipMatchType, .reject)
+                }
+            }
+        }
     }
 
     private var displayHost: String {

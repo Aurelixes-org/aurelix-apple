@@ -86,6 +86,7 @@ public final class AppStore: ObservableObject {
     public let connectionStore = ConnectionStore()
     public let logStore = LogStore()
     public let proxyStore = ProxyStore()
+    public let ruleStore: RuleStore
     public let accountStore: AccountStore
 
     public let paths: AppPaths
@@ -126,6 +127,7 @@ public final class AppStore: ObservableObject {
         self.helperClient = PrivilegedHelperClient(socketPath: paths.helperSocketPath)
         self.helperServiceManager = HelperServiceManager()
         self.systemProxyManager = SystemProxyManager(paths: paths)
+        self.ruleStore = RuleStore(paths: paths)
         self.accountStore = AccountStore(paths: paths)
     }
 
@@ -511,6 +513,148 @@ public final class AppStore: ObservableObject {
             logStore.append(level: "info", message: "Closed all active connections.")
         } catch {
             lastErrorNotice = AppNoticeMapper.map(error)
+        }
+    }
+
+    // MARK: - Custom Quick Rules
+
+    @discardableResult
+    public func addQuickRule(
+        rawInput: String,
+        preferredMatchType: CustomRuleMatchType? = nil,
+        action: CustomRuleAction,
+        closeMatchingConnections: Bool = true
+    ) async -> CustomRule? {
+        lastErrorNotice = nil
+        switch CustomRuleInputParser.parse(rawInput: rawInput, preferredMatchType: preferredMatchType) {
+        case .failure:
+            lastErrorNotice = .invalidCustomRuleInput
+            return nil
+        case .success(let parsed):
+            let rule = ruleStore.upsert(
+                matchType: parsed.matchType,
+                value: parsed.value,
+                action: action
+            )
+            let matchingConnectionIDs = closeMatchingConnections
+                ? connectionStore.connections.filter { rule.matchesConnection($0) }.map(\.id)
+                : []
+            await reloadRuntimeConfigAfterRuleChange(
+                logMessage: "Applied custom rule: \(rule.matchType.rawValue),\(rule.value),\(rule.action.rawValue)."
+            )
+            if closeMatchingConnections, !matchingConnectionIDs.isEmpty, lifecycleState.isRunning {
+                await closeConnections(ids: matchingConnectionIDs)
+            }
+            return rule
+        }
+    }
+
+    public func toggleCustomRule(id: UUID) async {
+        lastErrorNotice = nil
+        guard let existing = ruleStore.rules.first(where: { $0.id == id }) else { return }
+        let matchingConnectionIDs = connectionStore.connections
+            .filter { existing.matchesConnection($0) }
+            .map(\.id)
+        ruleStore.toggleEnabled(id: id)
+        await reloadRuntimeConfigAfterRuleChange(
+            logMessage: "Toggled custom rule \(existing.matchType.rawValue),\(existing.value)."
+        )
+        if !matchingConnectionIDs.isEmpty, lifecycleState.isRunning {
+            await closeConnections(ids: matchingConnectionIDs)
+        }
+    }
+
+    public func updateCustomRuleAction(id: UUID, action: CustomRuleAction) async {
+        lastErrorNotice = nil
+        guard let existing = ruleStore.rules.first(where: { $0.id == id }),
+              existing.action != action else {
+            return
+        }
+        let matchingConnectionIDs = connectionStore.connections
+            .filter { existing.matchesConnection($0) }
+            .map(\.id)
+        ruleStore.updateAction(id: id, action: action)
+        await reloadRuntimeConfigAfterRuleChange(
+            logMessage: "Updated custom rule \(existing.matchType.rawValue),\(existing.value) to \(action.rawValue)."
+        )
+        if !matchingConnectionIDs.isEmpty, lifecycleState.isRunning {
+            await closeConnections(ids: matchingConnectionIDs)
+        }
+    }
+
+    public func deleteCustomRule(id: UUID) async {
+        lastErrorNotice = nil
+        guard let existing = ruleStore.rules.first(where: { $0.id == id }) else { return }
+        let matchingConnectionIDs = connectionStore.connections
+            .filter { existing.matchesConnection($0) }
+            .map(\.id)
+        ruleStore.delete(id: id)
+        await reloadRuntimeConfigAfterRuleChange(
+            logMessage: "Deleted custom rule \(existing.matchType.rawValue),\(existing.value)."
+        )
+        if !matchingConnectionIDs.isEmpty, lifecycleState.isRunning {
+            await closeConnections(ids: matchingConnectionIDs)
+        }
+    }
+
+    public func clearCustomRules() async {
+        lastErrorNotice = nil
+        guard !ruleStore.rules.isEmpty else { return }
+        ruleStore.clearAll()
+        await reloadRuntimeConfigAfterRuleChange(
+            logMessage: "Cleared all custom rules."
+        )
+    }
+
+    private func closeConnections(ids: [String]) async {
+        guard lifecycleState.isRunning else { return }
+        let client = activeMihomoClient
+        for id in ids {
+            try? await connectionStore.closeConnection(id: id, using: client)
+        }
+    }
+
+    private func reloadRuntimeConfigAfterRuleChange(logMessage: String) async {
+        do {
+            let execMode: KernelExecutionMode = isRunningPrivilegedKernel ? .privileged : .user
+            try prepareRuntimeConfig(
+                tunEnabled: tunModeEnabled,
+                includeTunConfig: execMode == .privileged,
+                socketPath: execMode == .privileged ? paths.privilegedSocketPath : paths.userSocketPath
+            )
+            guard lifecycleState.isRunning else {
+                logStore.append(level: "info", message: logMessage)
+                return
+            }
+
+            let client = execMode == .privileged ? privilegedMihomoClient : userMihomoClient
+            let wasStreamingConnections = connectionStore.isStreaming
+            lifecycleState = .reloading
+            do {
+                try await client.reloadConfig(path: paths.runtimeConfigFile.path, force: true)
+                let version = try await waitForKernelReady(client: client, timeout: 4.0)
+                lifecycleState = .running(mode: execMode, version: version.version)
+                trafficStore.startStreaming(using: client)
+                logStore.startStreaming(using: client, level: logLevel)
+                if wasStreamingConnections {
+                    connectionStore.startStreaming(using: client)
+                }
+                await proxyStore.syncAfterKernelStart(using: client)
+                logStore.append(level: "info", message: logMessage)
+            } catch {
+                if let version = try? await waitForKernelReady(client: client, timeout: 1.5) {
+                    lifecycleState = .running(mode: execMode, version: version.version)
+                    if wasStreamingConnections {
+                        connectionStore.startStreaming(using: client)
+                    }
+                } else {
+                    lifecycleState = .stopped
+                }
+                throw error
+            }
+        } catch {
+            lastErrorNotice = AppNoticeMapper.map(error)
+            logStore.append(level: "error", message: error.localizedDescription)
         }
     }
 
@@ -1067,7 +1211,8 @@ public final class AppStore: ObservableObject {
             logLevel: logLevel,
             socketPath: effectiveSocket,
             tunEnabled: effectiveTun,
-            includeTunConfig: effectiveIncludeTun
+            includeTunConfig: effectiveIncludeTun,
+            customRules: ruleStore.rules
         )
 
         let runtimeYAML: String

@@ -5,6 +5,7 @@ public struct AppPaths: Sendable {
     public let profilesDirectory: URL
     public let profilesIndexFile: URL
     public let runtimeConfigFile: URL
+    public let customRulesFile: URL
     public let pidFile: URL
     public let proxySnapshotFile: URL
     public let tunDNSSnapshotFile: URL
@@ -31,6 +32,7 @@ public struct AppPaths: Sendable {
         self.profilesDirectory = baseDir.appendingPathComponent("profiles", isDirectory: true)
         self.profilesIndexFile = self.profilesDirectory.appendingPathComponent("index.json", isDirectory: false)
         self.runtimeConfigFile = baseDir.appendingPathComponent("config.runtime.yaml", isDirectory: false)
+        self.customRulesFile = baseDir.appendingPathComponent("custom_rules.json", isDirectory: false)
         self.pidFile = baseDir.appendingPathComponent("mihomo.pid", isDirectory: false)
         self.proxySnapshotFile = baseDir.appendingPathComponent("proxy_snapshot.json", isDirectory: false)
         self.tunDNSSnapshotFile = baseDir.appendingPathComponent("tun_dns_snapshot.json", isDirectory: false)

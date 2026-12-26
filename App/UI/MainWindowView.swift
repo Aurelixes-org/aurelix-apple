@@ -6,6 +6,7 @@ import SwiftUI
 enum MainSidebarSection: String, CaseIterable, Identifiable {
     case overview
     case proxies
+    case rules
     case connections
     case logs
     case settings
@@ -16,6 +17,7 @@ enum MainSidebarSection: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return .navOverview
         case .proxies: return .navProxies
+        case .rules: return .navRules
         case .connections: return .navConnections
         case .logs: return .navLogs
         case .settings: return .navSettings
@@ -26,6 +28,7 @@ enum MainSidebarSection: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return "gauge.with.dots.needle.33percent"
         case .proxies: return "point.3.connected.trianglepath.dotted"
+        case .rules: return "arrow.triangle.branch"
         case .connections: return "arrow.left.arrow.right.circle"
         case .logs: return "doc.plaintext"
         case .settings: return "gearshape"
@@ -105,6 +108,8 @@ struct MainWindowView: View {
                         OverviewView(appStore: appStore, accountStore: appStore.accountStore)
                     case .proxies:
                         ProxiesView(appStore: appStore, proxyStore: appStore.proxyStore)
+                    case .rules:
+                        RulesView(appStore: appStore, ruleStore: appStore.ruleStore)
                     case .connections:
                         ConnectionsView(appStore: appStore, connectionStore: appStore.connectionStore)
                     case .logs:

@@ -28,6 +28,7 @@ enum I18nKey {
     // Navigation & Sidebar
     case navOverview
     case navProxies
+    case navRules
     case navConnections
     case navLogs
     case navSettings
@@ -151,6 +152,29 @@ enum I18nKey {
     case proxiesUnpinFavoriteHelp
     case proxiesTestNodeHelp
 
+    // Rules
+    case rulesQuickAddTitle
+    case rulesQuickAddSubtitle
+    case rulesInputPlaceholder
+    case rulesMatchAuto
+    case rulesMatchDomainSuffix
+    case rulesMatchDomain
+    case rulesMatchKeyword
+    case rulesMatchIPCIDR
+    case rulesActionDirect
+    case rulesActionProxy
+    case rulesActionReject
+    case rulesAddAction
+    case rulesDetectedFormat
+    case rulesSearchPlaceholder
+    case rulesCountFormat
+    case rulesEmptyTitle
+    case rulesEmptySubtitle
+    case rulesEmptySearchTitle
+    case rulesEmptySearchSubtitle
+    case rulesClearAllConfirmTitle
+    case rulesClearAllConfirmMessage
+
     // Connections
     case connectionsDownloadLabel
     case connectionsUploadLabel
@@ -165,6 +189,10 @@ enum I18nKey {
     case connectionsEmptySearchTitle
     case connectionsEmptySearchSubtitle
     case connectionsCloseHelp
+    case connectionsQuickRuleHelp
+    case connectionsQuickRuleDomainFormat
+    case connectionsQuickRuleIPFormat
+    case connectionsQuickRuleAppliedFormat
 
     // Logs
     case logsFilterAll
@@ -264,6 +292,7 @@ enum I18nCatalog {
         // Navigation & Sidebar
         case .navOverview: return "概览"
         case .navProxies: return "节点"
+        case .navRules: return "规则"
         case .navConnections: return "连接"
         case .navLogs: return "日志"
         case .navSettings: return "设置"
@@ -387,6 +416,29 @@ enum I18nCatalog {
         case .proxiesUnpinFavoriteHelp: return "取消菜单栏收藏"
         case .proxiesTestNodeHelp: return "测试该节点延迟"
 
+        // Rules
+        case .rulesQuickAddTitle: return "快捷规则"
+        case .rulesQuickAddSubtitle: return "自定义规则优先级高于订阅规则，且不受订阅更新覆盖，修改后热重载立即生效。"
+        case .rulesInputPlaceholder: return "输入域名、URL 或 IP / CIDR（如 example.com、1.2.3.4、10.0.0.0/8）"
+        case .rulesMatchAuto: return "自动识别"
+        case .rulesMatchDomainSuffix: return "域名后缀"
+        case .rulesMatchDomain: return "精确域名"
+        case .rulesMatchKeyword: return "关键词"
+        case .rulesMatchIPCIDR: return "IP / CIDR"
+        case .rulesActionDirect: return "直连"
+        case .rulesActionProxy: return "代理"
+        case .rulesActionReject: return "拦截"
+        case .rulesAddAction: return "添加规则"
+        case .rulesDetectedFormat: return "将生成：%@"
+        case .rulesSearchPlaceholder: return "搜索规则域名、IP 或动作…"
+        case .rulesCountFormat: return "已启用 %d / 共 %d 条"
+        case .rulesEmptyTitle: return "暂无自定义规则"
+        case .rulesEmptySubtitle: return "在上方输入域名或 IP 快速添加，或在「连接」页一键为活跃连接指定直连、代理或拦截。"
+        case .rulesEmptySearchTitle: return "无匹配规则"
+        case .rulesEmptySearchSubtitle: return "请尝试清空搜索关键词。"
+        case .rulesClearAllConfirmTitle: return "清空全部自定义规则？"
+        case .rulesClearAllConfirmMessage: return "清空后将恢复仅使用当前订阅自带的分流规则。"
+
         // Connections
         case .connectionsDownloadLabel: return "下行速率"
         case .connectionsUploadLabel: return "上行速率"
@@ -401,6 +453,10 @@ enum I18nCatalog {
         case .connectionsEmptySearchTitle: return "无匹配连接"
         case .connectionsEmptySearchSubtitle: return "请尝试清空搜索关键词。"
         case .connectionsCloseHelp: return "断开此连接"
+        case .connectionsQuickRuleHelp: return "快速添加分流规则"
+        case .connectionsQuickRuleDomainFormat: return "域名：%@"
+        case .connectionsQuickRuleIPFormat: return "IP：%@"
+        case .connectionsQuickRuleAppliedFormat: return "已应用规则：%@ → %@"
 
         // Logs
         case .logsFilterAll: return "全部"
@@ -500,6 +556,7 @@ enum I18nCatalog {
         // Navigation & Sidebar
         case .navOverview: return "Overview"
         case .navProxies: return "Proxies"
+        case .navRules: return "Rules"
         case .navConnections: return "Connections"
         case .navLogs: return "Logs"
         case .navSettings: return "Settings"
@@ -623,6 +680,29 @@ enum I18nCatalog {
         case .proxiesUnpinFavoriteHelp: return "Remove from Menu Bar favorites"
         case .proxiesTestNodeHelp: return "Test latency for this node"
 
+        // Rules
+        case .rulesQuickAddTitle: return "QUICK RULES"
+        case .rulesQuickAddSubtitle: return "Custom rules take top priority, survive subscription syncs, and apply immediately via hot reload."
+        case .rulesInputPlaceholder: return "Domain, URL, or IP / CIDR (e.g. example.com, 1.2.3.4, 10.0.0.0/8)"
+        case .rulesMatchAuto: return "Auto"
+        case .rulesMatchDomainSuffix: return "Suffix"
+        case .rulesMatchDomain: return "Exact"
+        case .rulesMatchKeyword: return "Keyword"
+        case .rulesMatchIPCIDR: return "IP / CIDR"
+        case .rulesActionDirect: return "Direct"
+        case .rulesActionProxy: return "Proxy"
+        case .rulesActionReject: return "Reject"
+        case .rulesAddAction: return "Add Rule"
+        case .rulesDetectedFormat: return "Rule: %@"
+        case .rulesSearchPlaceholder: return "Filter rules by domain, IP, or action…"
+        case .rulesCountFormat: return "%d active / %d total"
+        case .rulesEmptyTitle: return "No Custom Rules"
+        case .rulesEmptySubtitle: return "Add a domain or IP above, or add a one-click rule directly from any active item in Connections."
+        case .rulesEmptySearchTitle: return "No Matching Rules"
+        case .rulesEmptySearchSubtitle: return "Try clearing your search filter."
+        case .rulesClearAllConfirmTitle: return "Clear All Custom Rules?"
+        case .rulesClearAllConfirmMessage: return "This removes all custom rules and restores your subscription's default routing."
+
         // Connections
         case .connectionsDownloadLabel: return "DOWNLOAD"
         case .connectionsUploadLabel: return "UPLOAD"
@@ -637,6 +717,10 @@ enum I18nCatalog {
         case .connectionsEmptySearchTitle: return "No Matching Connections"
         case .connectionsEmptySearchSubtitle: return "Try clearing your search filter."
         case .connectionsCloseHelp: return "Close connection"
+        case .connectionsQuickRuleHelp: return "Add quick rule"
+        case .connectionsQuickRuleDomainFormat: return "Domain: %@"
+        case .connectionsQuickRuleIPFormat: return "IP: %@"
+        case .connectionsQuickRuleAppliedFormat: return "Rule applied: %@ → %@"
 
         // Logs
         case .logsFilterAll: return "All"
@@ -739,6 +823,8 @@ enum I18nCatalog {
                 return "增强模式需要先在设置中安装并启用系统网络服务。"
             case .invalidPortRange:
                 return "本地代理端口必须在 1024 到 65535 之间。"
+            case .invalidCustomRuleInput:
+                return "规则格式无效，请输入有效的域名、关键词或 IP / CIDR（如 example.com、1.2.3.4、10.0.0.0/8）。"
             case .launchAtLoginFailed(let detail):
                 return "更新开机自动启动失败：\(detail)"
             case .helperInstallFailed(let detail):
@@ -804,6 +890,8 @@ enum I18nCatalog {
                 return "Enhanced Mode (TUN) requires the system network service to be installed and enabled in Settings."
             case .invalidPortRange:
                 return "Local proxy port must be between 1024 and 65535."
+            case .invalidCustomRuleInput:
+                return "Invalid rule target. Enter a valid domain, keyword, or IP / CIDR (e.g. example.com, 1.2.3.4, 10.0.0.0/8)."
             case .launchAtLoginFailed(let detail):
                 return "Failed to update Launch at Login: \(detail)"
             case .helperInstallFailed(let detail):
