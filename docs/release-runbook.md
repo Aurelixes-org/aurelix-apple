@@ -128,7 +128,7 @@ git push origin main:release
    ```bash
    curl -fsSL https://releases.aurelixes.com/macos/appcast.xml
    ```
-   Confirm `<sparkle:shortVersionString>`, `<sparkle:version>`, `url`, `length`, and `sparkle:edSignature` are present and valid.
+   Confirm `<sparkle:shortVersionString>`, `<sparkle:version>`, `url`, `length`, `sha256`, and `sparkle:edSignature` are present and valid.
 3. Spot-check downloading `Aurelix-<version>-universal.dmg` from R2, verify Gatekeeper acceptance (`spctl --assess --type open --context context:primary-signature --verbose=2`), and confirm an older installed build detects the update via **Menu Bar → Check for Updates…**.
 
 ---

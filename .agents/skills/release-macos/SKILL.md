@@ -55,7 +55,7 @@ gh run list --branch release --limit 3
 ```
 
 After the workflow finishes:
-- Confirm `curl -fsSL https://releases.aurelixes.com/macos/appcast.xml` serves the new `<sparkle:shortVersionString>`, `<sparkle:version>`, R2 URL, `length`, and `sparkle:edSignature`.
+- Confirm `curl -fsSL https://releases.aurelixes.com/macos/appcast.xml` serves the new `<sparkle:shortVersionString>`, `<sparkle:version>`, R2 URL, `length`, `sha256`, and `sparkle:edSignature`.
 - R2 retains the latest 10 SemVer versions (`macos/v<version>/`) via `Scripts/publish-release-r2.mjs --keep 10`, and GitHub Release `v<version>` is published in parallel.
 
 ## Secrets, Architecture & Rollback

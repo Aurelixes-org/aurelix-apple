@@ -207,6 +207,7 @@ export function buildAppcastXml({
   prefix,
   archiveName,
   archiveLength,
+  archiveSha256,
   edSignature,
   minimumSystemVersion = DEFAULT_MIN_MACOS_VERSION,
   releaseNotesUrl,
@@ -226,6 +227,10 @@ export function buildAppcastXml({
     `length="${Number(archiveLength)}"`,
     `type="application/octet-stream"`,
   ];
+  const normalizedSha256 = String(archiveSha256 || "").trim().toLowerCase();
+  if (/^[0-9a-f]{64}$/.test(normalizedSha256)) {
+    enclosureAttrs.push(`sha256="${escapeXml(normalizedSha256)}"`);
+  }
   if (edSignature && edSignature.trim()) {
     enclosureAttrs.push(`sparkle:edSignature="${escapeXml(edSignature.trim())}"`);
   }
@@ -477,6 +482,7 @@ function runSelfTest() {
   const fallbackNotes = renderReleaseNotesHtml({ version: "0.2.0", notesText: "" });
   assert.ok(fallbackNotes.includes("Bug fixes and stability improvements."));
 
+  const sampleSha256 = sha256Hex(samplePayload);
   const xml = buildAppcastXml({
     version: "v0.2.0",
     build: 12,
@@ -485,6 +491,7 @@ function runSelfTest() {
     prefix: "macos",
     archiveName: "Aurelix-0.2.0-universal.zip",
     archiveLength: 12345678,
+    archiveSha256: sampleSha256.toUpperCase(),
     edSignature: sigFromSeed,
     releaseNotesHtml: renderedNotes,
   });
@@ -505,12 +512,14 @@ function runSelfTest() {
     releaseNotesHtml: "<p>edge ]]> case</p>",
   });
   assert.ok(rawCdataXml.includes("]]]]><![CDATA[>"));
+  assert.ok(!rawCdataXml.includes("sha256="));
   assert.ok(
     xml.includes(
       'url="https://releases.aurelixes.com/macos/v0.2.0/Aurelix-0.2.0-universal.zip"',
     ),
   );
   assert.ok(xml.includes('length="12345678"'));
+  assert.ok(xml.includes(`sha256="${sampleSha256}"`));
   assert.ok(xml.includes(`sparkle:edSignature="${sigFromSeed}"`));
 
   console.log("[publish-release-r2] Self-test passed.");
@@ -584,9 +593,12 @@ async function main() {
     throw new Error(`No .zip or .dmg archive found in ${artifactsDir} for Sparkle appcast.xml`);
   }
 
+  const archiveBytes = fs.readFileSync(archive.fullPath);
+  const archiveSha256 = sha256Hex(archiveBytes);
+  const archiveLength = archiveBytes.length;
+
   let edSignature = "";
   if (sparklePrivateKey) {
-    const archiveBytes = fs.readFileSync(archive.fullPath);
     edSignature = signSparkleArchive(archiveBytes, sparklePrivateKey);
     console.log(
       `[publish-r2] Signed ${archive.name} with Ed25519 (sparkle:edSignature=${edSignature.slice(0, 16)}...)`,
@@ -619,13 +631,16 @@ async function main() {
     publicBaseUrl,
     prefix: cleanPrefix,
     archiveName: archive.name,
-    archiveLength: archive.size,
+    archiveLength,
+    archiveSha256,
     edSignature,
     releaseNotesUrl: releaseNotesUrl || undefined,
     releaseNotesHtml: releaseNotesHtml || undefined,
   });
   const appcastKey = `${cleanPrefix}/appcast.xml`;
-  console.log(`[publish-r2] Uploading ${appcastKey} (archive: ${archive.name}, build: ${build})`);
+  console.log(
+    `[publish-r2] Uploading ${appcastKey} (archive: ${archive.name}, build: ${build}, size: ${archiveLength}, sha256: ${archiveSha256})`,
+  );
   await r2.putObject(
     appcastKey,
     Buffer.from(appcastXml, "utf8"),
