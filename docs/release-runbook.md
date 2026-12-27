@@ -79,7 +79,8 @@ All release artifacts are hosted on **Cloudflare R2** alongside `aurelix-desktop
 ```text
 <R2_BUCKET>/
 └── macos/
-    ├── appcast.xml                          # Cache-Control: no-cache, no-store, must-revalidate
+    ├── appcast.xml                          # Cache-Control: no-cache, no-store, must-revalidate (Sparkle 2 .zip)
+    ├── latest.json                          # Cache-Control: no-cache, no-store, must-revalidate (.dmg + .zip metadata)
     ├── v0.1.0/
     │   ├── Aurelix-0.1.0-universal.dmg      # Cache-Control: public, max-age=31536000, immutable
     │   ├── Aurelix-0.1.0-universal.dmg.sha256
@@ -91,8 +92,9 @@ All release artifacts are hosted on **Cloudflare R2** alongside `aurelix-desktop
 
 - **Public URLs**:
   - Sparkle 2 feed (`Info.plist` `SUFeedURL`): `https://releases.aurelixes.com/macos/appcast.xml`
+  - Latest download manifest (`.dmg` + `.zip` with `sha256` & `size`): `https://releases.aurelixes.com/macos/latest.json`
   - Versioned installers & archives: `https://releases.aurelixes.com/macos/v<version>/<filename>`
-- **Retention**: `Scripts/publish-release-r2.mjs --keep 10` lists all `macos/v*/` folders, sorts by SemVer descending, keeps the **latest 10 versions**, and deletes all objects belonging to older versions (`macos/appcast.xml` is never pruned).
+- **Retention**: `Scripts/publish-release-r2.mjs --keep 10` lists all `macos/v*/` folders, sorts by SemVer descending, keeps the **latest 10 versions**, and deletes all objects belonging to older versions (`macos/appcast.xml` and `macos/latest.json` are never pruned).
 - **GitHub Release**: Published in parallel with tag `v<version>` pointing to the `release` branch commit.
 
 ---
@@ -124,11 +126,12 @@ git push origin main:release
 
 ### Step 4: Monitor CI & Verify Live Endpoints
 1. Watch **GitHub Actions → Release macOS (Universal)** until `check-version`, `verify`, `build`, and `publish` all turn green.
-2. Verify the live Sparkle appcast feed:
+2. Verify the live Sparkle appcast feed and latest download manifest:
    ```bash
    curl -fsSL https://releases.aurelixes.com/macos/appcast.xml
+   curl -fsSL https://releases.aurelixes.com/macos/latest.json
    ```
-   Confirm `<sparkle:shortVersionString>`, `<sparkle:version>`, `url`, `length`, `sha256`, and `sparkle:edSignature` are present and valid.
+   Confirm `appcast.xml` has `<sparkle:shortVersionString>`, `<sparkle:version>`, `url`, `length`, `sha256`, and `sparkle:edSignature`, and `latest.json` lists both `dmg` and `zip` with `url`, `size`, and `sha256`.
 3. Spot-check downloading `Aurelix-<version>-universal.dmg` from R2, verify Gatekeeper acceptance (`spctl --assess --type open --context context:primary-signature --verbose=2`), and confirm an older installed build detects the update via **Menu Bar → Check for Updates…**.
 
 ---

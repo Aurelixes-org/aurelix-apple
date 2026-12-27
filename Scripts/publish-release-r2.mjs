@@ -199,6 +199,57 @@ export function selectSparkleArchive(files) {
   return null;
 }
 
+export function buildLatestManifest({
+  version,
+  build,
+  publishedAt,
+  minimumSystemVersion = DEFAULT_MIN_MACOS_VERSION,
+  notes = "",
+  publicBaseUrl,
+  prefix,
+  files,
+}) {
+  const cleanVersion = String(version).replace(/^v/i, "");
+  const numericBuild = Number(build);
+  const cleanBuild =
+    Number.isInteger(numericBuild) && numericBuild > 0
+      ? numericBuild
+      : String(build || cleanVersion);
+  const base = publicBaseUrl.replace(/\/+$/, "");
+  const cleanPrefix = prefix.replace(/^\/+|\/+$/g, "");
+  const isoDate = publishedAt
+    ? new Date(publishedAt).toISOString()
+    : new Date().toISOString();
+
+  const dmg = files.find((f) => f.name.toLowerCase().endsWith(".dmg"));
+  const zip = files.find((f) => f.name.toLowerCase().endsWith(".zip"));
+  const artifacts = {};
+  for (const [key, file] of [
+    ["dmg", dmg],
+    ["zip", zip],
+  ]) {
+    if (!file) continue;
+    const normalizedSha256 = String(file.sha256 || "").trim().toLowerCase();
+    const entry = {
+      url: `${base}/${cleanPrefix}/v${cleanVersion}/${encodeRfc3986(file.name)}`,
+      size: Number(file.size),
+    };
+    if (/^[0-9a-f]{64}$/.test(normalizedSha256)) {
+      entry.sha256 = normalizedSha256;
+    }
+    artifacts[key] = entry;
+  }
+
+  return {
+    version: cleanVersion,
+    build: cleanBuild,
+    publishedAt: isoDate,
+    minimumSystemVersion,
+    notes: String(notes || "").trim(),
+    artifacts,
+  };
+}
+
 export function buildAppcastXml({
   version,
   build,
@@ -424,10 +475,11 @@ function contentTypeFor(filename) {
 }
 
 function runSelfTest() {
-  // 1. SemVer retention pruning (keep latest 10, preserve macos/appcast.xml)
+  // 1. SemVer retention pruning (keep latest 10, preserve macos/appcast.xml & macos/latest.json)
   const versions = Array.from({ length: 12 }, (_, i) => `v0.1.${i}`);
   const keys = [
     "macos/appcast.xml",
+    "macos/latest.json",
     ...versions.flatMap((v) => [
       `macos/${v}/Aurelix-${v.slice(1)}-universal.dmg`,
       `macos/${v}/Aurelix-${v.slice(1)}-universal.zip`,
@@ -444,6 +496,7 @@ function runSelfTest() {
   assert.deepEqual(prunedVersions, ["v0.1.1", "v0.1.0"]);
   assert.equal(keysToDelete.length, 4);
   assert.ok(!keysToDelete.includes("macos/appcast.xml"));
+  assert.ok(!keysToDelete.includes("macos/latest.json"));
 
   // 2. Ed25519 signing (raw 32-byte base64 Sparkle seed, 64-byte blob, and PEM)
   const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
@@ -522,6 +575,52 @@ function runSelfTest() {
   assert.ok(xml.includes(`sha256="${sampleSha256}"`));
   assert.ok(xml.includes(`sparkle:edSignature="${sigFromSeed}"`));
 
+  // 4. macos/latest.json generation (includes both .dmg and .zip with sha256 + size)
+  const dmgSha256 = sha256Hex(Buffer.from("aurelix-macos-dmg-bytes"));
+  const latestManifest = buildLatestManifest({
+    version: "v0.2.0",
+    build: 12,
+    publishedAt: "2026-12-21T00:00:00Z",
+    notes: "- Add DMG and ZIP manifest",
+    publicBaseUrl: "https://releases.aurelixes.com",
+    prefix: "macos",
+    files: [
+      {
+        name: "Aurelix-0.2.0-universal.dmg",
+        size: 56000000,
+        sha256: dmgSha256.toUpperCase(),
+      },
+      {
+        name: "Aurelix-0.2.0-universal.zip",
+        size: 54000000,
+        sha256: sampleSha256,
+      },
+      {
+        name: "Aurelix-0.2.0-universal.dmg.sha256",
+        size: 100,
+        sha256: "ignored",
+      },
+    ],
+  });
+  assert.equal(latestManifest.version, "0.2.0");
+  assert.equal(latestManifest.build, 12);
+  assert.equal(latestManifest.minimumSystemVersion, "13.0");
+  assert.equal(latestManifest.publishedAt, "2026-12-21T00:00:00.000Z");
+  assert.equal(latestManifest.notes, "- Add DMG and ZIP manifest");
+  assert.deepEqual(Object.keys(latestManifest.artifacts), ["dmg", "zip"]);
+  assert.equal(
+    latestManifest.artifacts.dmg.url,
+    "https://releases.aurelixes.com/macos/v0.2.0/Aurelix-0.2.0-universal.dmg",
+  );
+  assert.equal(latestManifest.artifacts.dmg.size, 56000000);
+  assert.equal(latestManifest.artifacts.dmg.sha256, dmgSha256);
+  assert.equal(
+    latestManifest.artifacts.zip.url,
+    "https://releases.aurelixes.com/macos/v0.2.0/Aurelix-0.2.0-universal.zip",
+  );
+  assert.equal(latestManifest.artifacts.zip.size, 54000000);
+  assert.equal(latestManifest.artifacts.zip.sha256, sampleSha256);
+
   console.log("[publish-release-r2] Self-test passed.");
 }
 
@@ -575,11 +674,14 @@ async function main() {
 
   const r2 = new R2Client({ accountId, bucket, accessKeyId, secretAccessKey });
   const versionDir = `${cleanPrefix}/v${cleanVersion}`;
+  const publishedAt = new Date().toISOString();
 
   for (const file of files) {
     const key = `${versionDir}/${file.name}`;
     const data = fs.readFileSync(file.fullPath);
-    console.log(`[publish-r2] Uploading ${key} (${data.length} bytes)`);
+    file.size = data.length;
+    file.sha256 = sha256Hex(data);
+    console.log(`[publish-r2] Uploading ${key} (${data.length} bytes, sha256=${file.sha256})`);
     await r2.putObject(
       key,
       data,
@@ -594,7 +696,7 @@ async function main() {
   }
 
   const archiveBytes = fs.readFileSync(archive.fullPath);
-  const archiveSha256 = sha256Hex(archiveBytes);
+  const archiveSha256 = archive.sha256 || sha256Hex(archiveBytes);
   const archiveLength = archiveBytes.length;
 
   let edSignature = "";
@@ -609,25 +711,28 @@ async function main() {
     );
   }
 
+  let rawReleaseNotes = "";
   let releaseNotesHtml = "";
   if (releaseNotesFile) {
-    const rawNotes = fs.existsSync(releaseNotesFile)
+    rawReleaseNotes = fs.existsSync(releaseNotesFile)
       ? fs.readFileSync(releaseNotesFile, "utf8")
       : "";
     releaseNotesHtml = renderReleaseNotesHtml({
       version: cleanVersion,
-      notesText: rawNotes,
+      notesText: rawReleaseNotes,
     });
   } else if (releaseNotesArg !== null) {
+    rawReleaseNotes = releaseNotesArg;
     releaseNotesHtml = renderReleaseNotesHtml({
       version: cleanVersion,
-      notesText: releaseNotesArg,
+      notesText: rawReleaseNotes,
     });
   }
 
   const appcastXml = buildAppcastXml({
     version: cleanVersion,
     build,
+    pubDate: publishedAt,
     publicBaseUrl,
     prefix: cleanPrefix,
     archiveName: archive.name,
@@ -645,6 +750,26 @@ async function main() {
     appcastKey,
     Buffer.from(appcastXml, "utf8"),
     "application/xml; charset=utf-8",
+    "no-cache, no-store, must-revalidate",
+  );
+
+  const latestManifest = buildLatestManifest({
+    version: cleanVersion,
+    build,
+    publishedAt,
+    notes: rawReleaseNotes,
+    publicBaseUrl,
+    prefix: cleanPrefix,
+    files,
+  });
+  const latestKey = `${cleanPrefix}/latest.json`;
+  console.log(
+    `[publish-r2] Uploading ${latestKey} (artifacts: ${Object.keys(latestManifest.artifacts).join(", ")}, build: ${build})`,
+  );
+  await r2.putObject(
+    latestKey,
+    Buffer.from(`${JSON.stringify(latestManifest, null, 2)}\n`, "utf8"),
+    "application/json; charset=utf-8",
     "no-cache, no-store, must-revalidate",
   );
 
