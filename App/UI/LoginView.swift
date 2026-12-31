@@ -258,9 +258,7 @@ struct LoginView: View {
     }
 
     private var appVersionString: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return "\(short) (\(build))"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
     }
 
     /// Resolves the official registration URL from `AURELIX_REGISTER_URL` (env / Info.plist),

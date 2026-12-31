@@ -288,9 +288,10 @@ public final class AccountStore: ObservableObject {
         }
     }
 
-    /// Unbinds a device slot without revoking the user's login session.
+    /// Unbinds the current device slot without revoking the user's login session.
+    /// Unbinding devices other than the current Mac is disallowed in the client.
     public func revokeDevice(_ device: ClientDevice) async {
-        guard isAuthenticated else { return }
+        guard isAuthenticated, device.isCurrent else { return }
         lastErrorNotice = nil
         do {
             try await withAuthorizedToken { token in

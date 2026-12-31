@@ -888,15 +888,13 @@ struct OverviewView: View {
 
                                 Spacer()
 
-                                Button(i18n.text(.unbindDevice)) {
-                                    if device.isCurrent {
+                                if device.isCurrent {
+                                    Button(i18n.text(.unbindDevice)) {
                                         pendingUnbindDevice = device
-                                    } else {
-                                        Task { await appStore.unbindDevice(device) }
                                     }
+                                    .buttonStyle(VantageDangerButtonStyle(compact: true))
+                                    .disabled(accountStore.isBusy)
                                 }
-                                .buttonStyle(VantageDangerButtonStyle(compact: true))
-                                .disabled(accountStore.isBusy)
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)

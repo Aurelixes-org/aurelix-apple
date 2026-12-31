@@ -864,12 +864,14 @@ public final class AppStore: ObservableObject {
         }
     }
 
-    /// Unbinds a device from its plan. If it is this Mac's active device, immediately disconnects
-    /// System Proxy / TUN and stops the kernel while keeping the user signed in.
+    /// Unbinds this Mac from its plan, immediately disconnecting System Proxy / TUN
+    /// and stopping the kernel while keeping the user signed in.
+    /// Other devices cannot be unbound from the client.
     public func unbindDevice(_ device: ClientDevice) async {
+        guard device.isCurrent else { return }
         let isActiveMembershipDevice = device.membershipId == nil
             || device.membershipId == accountStore.activeMembershipPlan?.membershipId
-        if device.isCurrent && isActiveMembershipDevice && (systemProxyEnabled || tunModeEnabled || lifecycleState.isRunning) {
+        if isActiveMembershipDevice && (systemProxyEnabled || tunModeEnabled || lifecycleState.isRunning) {
             await stopKernel()
         }
         await accountStore.revokeDevice(device)

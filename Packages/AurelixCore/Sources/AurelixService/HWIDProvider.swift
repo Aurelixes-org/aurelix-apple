@@ -95,6 +95,14 @@ public struct HWIDProvider: HWIDProviding, Sendable {
         #endif
     }
 
+    public static func defaultShortAppVersion() -> String {
+        if let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+           !short.isEmpty {
+            return short
+        }
+        return "0.1.0-dev"
+    }
+
     public static func defaultAppVersion() -> String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String

@@ -101,10 +101,13 @@ private actor ControlledSessionAPI: AurelixAPIProtocol {
         )
     }
 
+    private(set) var revokedDeviceIds: [String] = []
+
     func revokeDevice(deviceId: String, accessToken: String) async throws {
         guard accessToken == validAccessToken else {
             throw AurelixServiceError.unauthorized("Access token rejected")
         }
+        revokedDeviceIds.append(deviceId)
     }
 
     func fetchSubscription(membershipId: String, accessToken: String, ifNoneMatch: String?) async throws -> SubscriptionFetchResult {
@@ -231,5 +234,56 @@ final class AccountStoreSessionTests: XCTestCase {
         XCTAssertTrue(store.isAuthenticated)
         XCTAssertEqual(invalidatedCount, 0)
         XCTAssertNotNil(try keychain.loadData(forKey: "auth.tokens.portal.aurelixes.com"))
+    }
+
+    func testRevokeDeviceIgnoresNonCurrentDevice() async throws {
+        let paths = makeTempPaths()
+        defer { try? FileManager.default.removeItem(at: paths.applicationSupportDirectory) }
+
+        let keychain = InMemoryKeychainStore()
+        let hwid = HWIDProvider(platformUUIDReader: { "11111111-2222-3333-4444-555555555555" })
+        let api = ControlledSessionAPI()
+        let store = AccountStore(
+            paths: paths,
+            serverURL: api.baseURL,
+            keychain: keychain,
+            hwidProvider: hwid,
+            api: api
+        )
+
+        await store.signInWithPassword(email: "user@example.com", password: "pw")
+        XCTAssertTrue(store.isAuthenticated)
+
+        let otherDevice = ClientDevice(
+            id: "dev_other",
+            membershipId: "mem_1",
+            hwid: "other-hwid",
+            deviceName: "Other Mac",
+            osVersion: "15.0",
+            arch: .arm64,
+            appVersion: "0.1.11",
+            lastSeenAt: Date(),
+            createdAt: Date(),
+            isCurrent: false
+        )
+        await store.revokeDevice(otherDevice)
+        var revoked = await api.revokedDeviceIds
+        XCTAssertTrue(revoked.isEmpty)
+
+        let currentDevice = ClientDevice(
+            id: "dev_current",
+            membershipId: "mem_1",
+            hwid: "current-hwid",
+            deviceName: "This Mac",
+            osVersion: "15.0",
+            arch: .arm64,
+            appVersion: "0.1.11",
+            lastSeenAt: Date(),
+            createdAt: Date(),
+            isCurrent: true
+        )
+        await store.revokeDevice(currentDevice)
+        revoked = await api.revokedDeviceIds
+        XCTAssertEqual(revoked, ["dev_current"])
     }
 }

@@ -315,7 +315,7 @@ struct SettingsView: View {
             rowDivider
 
             HStack {
-                Text(i18n.format(.settingsVersionFormat, HWIDProvider.defaultAppVersion()))
+                Text(i18n.format(.settingsVersionFormat, HWIDProvider.defaultShortAppVersion()))
                     .font(.system(size: 12.5, design: .monospaced))
                     .foregroundStyle(AurelixTheme.inkSecondary)
                 Spacer()
