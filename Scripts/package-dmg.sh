@@ -210,9 +210,29 @@ fi
 
 if [[ "${SKIP_NOTARIZE}" -eq 0 ]]; then
   echo "[package-dmg] Submitting DMG for Apple notarization (covers both DMG and embedded Aurelix.app)..."
-  xcrun notarytool submit "${DMG_PATH}" \
-    --keychain-profile "${AURELIX_NOTARY_PROFILE}" \
-    --wait
+  NOTARY_MAX_ATTEMPTS="${AURELIX_NOTARY_MAX_ATTEMPTS:-2}"
+  NOTARY_WAIT_TIMEOUT="${AURELIX_NOTARY_WAIT_TIMEOUT:-15m}"
+  NOTARY_HARD_TIMEOUT_SEC="${AURELIX_NOTARY_HARD_TIMEOUT_SEC:-1200}"
+  NOTARY_OK=0
+  for attempt in $(seq 1 "${NOTARY_MAX_ATTEMPTS}"); do
+    echo "[package-dmg] Notarization attempt ${attempt}/${NOTARY_MAX_ATTEMPTS} (wait timeout=${NOTARY_WAIT_TIMEOUT}, hard timeout=${NOTARY_HARD_TIMEOUT_SEC}s)..."
+    if perl -e 'alarm shift; exec @ARGV' "${NOTARY_HARD_TIMEOUT_SEC}" \
+      xcrun notarytool submit "${DMG_PATH}" \
+        --keychain-profile "${AURELIX_NOTARY_PROFILE}" \
+        --wait \
+        --timeout "${NOTARY_WAIT_TIMEOUT}"; then
+      NOTARY_OK=1
+      break
+    fi
+    if [[ "${attempt}" -lt "${NOTARY_MAX_ATTEMPTS}" ]]; then
+      echo "[package-dmg] Notarization attempt ${attempt} failed or timed out; retrying in 15s..." >&2
+      sleep 15
+    fi
+  done
+  if [[ "${NOTARY_OK}" -ne 1 ]]; then
+    echo "[package-dmg] ERROR: Apple notarization failed after ${NOTARY_MAX_ATTEMPTS} attempt(s)." >&2
+    exit 1
+  fi
 
   echo "[package-dmg] Stapling notarization ticket to DMG and Aurelix.app..."
   xcrun stapler staple "${DMG_PATH}"
