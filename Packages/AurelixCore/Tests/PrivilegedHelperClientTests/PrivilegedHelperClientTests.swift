@@ -10,7 +10,7 @@ final class PrivilegedHelperClientTests: XCTestCase {
         unlink(socketPath)
         defer { unlink(socketPath) }
 
-        let serverFD = try Self.bindAndListenUDS(at: socketPath)
+        let serverFD = try bindAndListenUDS(at: socketPath)
         defer { close(serverFD) }
 
         let serverTask = Task.detached {
@@ -84,7 +84,7 @@ final class PrivilegedHelperClientTests: XCTestCase {
         unlink(socketPath)
         defer { unlink(socketPath) }
 
-        let serverFD = try Self.bindAndListenUDS(at: socketPath)
+        let serverFD = try bindAndListenUDS(at: socketPath)
         defer { close(serverFD) }
 
         let serverTask = Task.detached {
@@ -123,7 +123,7 @@ final class PrivilegedHelperClientTests: XCTestCase {
         unlink(socketPath)
         defer { unlink(socketPath) }
 
-        let serverFD = try Self.bindAndListenUDS(at: socketPath)
+        let serverFD = try bindAndListenUDS(at: socketPath)
         defer { close(serverFD) }
 
         let serverTask = Task.detached {
@@ -165,10 +165,10 @@ final class PrivilegedHelperClientTests: XCTestCase {
         unlink(socketPath)
         defer { unlink(socketPath) }
 
-        let serverTask = Task.detached {
+        let serverTask = Task.detached { @Sendable [socketPath] in
             // Simulate post-reboot LaunchDaemon taking ~200ms before binding & listening.
             try? await Task.sleep(nanoseconds: 200_000_000)
-            guard let serverFD = try? Self.bindAndListenUDS(at: socketPath) else { return }
+            guard let serverFD = try? bindAndListenUDS(at: socketPath) else { return }
             defer { close(serverFD) }
 
             let clientFD = accept(serverFD, nil, nil)
@@ -218,29 +218,29 @@ final class PrivilegedHelperClientTests: XCTestCase {
             XCTFail("Unexpected error: \(error)")
         }
     }
+}
 
-    private static func bindAndListenUDS(at path: String) throws -> Int32 {
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-        }
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(path.utf8)
-        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
-            raw.copyBytes(from: bytes)
-            raw[bytes.count] = 0
-        }
-        let rc = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard rc == 0, listen(fd, 4) == 0 else {
-            let err = errno
-            close(fd)
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
-        }
-        return fd
+private func bindAndListenUDS(at path: String) throws -> Int32 {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let bytes = Array(path.utf8)
+    withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+        raw.copyBytes(from: bytes)
+        raw[bytes.count] = 0
+    }
+    let rc = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    guard rc == 0, listen(fd, 4) == 0 else {
+        let err = errno
+        close(fd)
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+    }
+    return fd
 }
