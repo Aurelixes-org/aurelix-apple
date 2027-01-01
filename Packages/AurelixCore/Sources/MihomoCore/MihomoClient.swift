@@ -53,8 +53,10 @@ public actor MihomoClient {
 
     // MARK: - REST Endpoints
 
-    public func getVersion() async throws -> MihomoVersion {
-        let response = try await sendJSONRequest(method: "GET", path: "/version")
+    public func getVersion(
+        timeout: TimeInterval = AppDefaults.Timing.mihomoUDSRequestTimeoutSeconds
+    ) async throws -> MihomoVersion {
+        let response = try await sendJSONRequest(method: "GET", path: "/version", timeout: timeout)
         return try decode(MihomoVersion.self, from: response.body)
     }
 

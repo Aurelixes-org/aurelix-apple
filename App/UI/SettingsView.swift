@@ -51,9 +51,11 @@ struct SettingsView: View {
             portInput = String(appStore.mixedPort)
             appStore.refreshLaunchAtLoginStatus()
             appStore.refreshHelperStatus()
+            Task { await appStore.verifyHelperStatus() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             appStore.refreshHelperStatus()
+            Task { await appStore.verifyHelperStatus() }
         }
     }
 
@@ -225,6 +227,39 @@ struct SettingsView: View {
                     }
                     .buttonStyle(VantageDangerButtonStyle(compact: true))
                     .disabled(isManagingHelper)
+                case .needsUpdate:
+                    HStack(spacing: 8) {
+                        Button {
+                            Task {
+                                isManagingHelper = true
+                                defer { isManagingHelper = false }
+                                await appStore.installHelper()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isManagingHelper {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(AurelixTheme.accentInk)
+                                }
+                                Text(i18n.text(.settingsHelperUpdate))
+                            }
+                        }
+                        .buttonStyle(VantagePrimaryButtonStyle(compact: true))
+                        .disabled(isManagingHelper)
+
+                        Button {
+                            Task {
+                                isManagingHelper = true
+                                defer { isManagingHelper = false }
+                                await appStore.uninstallHelper()
+                            }
+                        } label: {
+                            Text(i18n.text(.settingsHelperUninstall))
+                        }
+                        .buttonStyle(VantageDangerButtonStyle(compact: true))
+                        .disabled(isManagingHelper)
+                    }
                 case .requiresApproval, .notRegistered, .notFound:
                     Button {
                         Task {
@@ -343,6 +378,7 @@ struct SettingsView: View {
         switch state {
         case .notRegistered: return i18n.text(.helperStateNotRegistered)
         case .enabled: return i18n.text(.helperStateEnabled)
+        case .needsUpdate: return i18n.text(.helperStateNeedsUpdate)
         case .requiresApproval: return i18n.text(.helperStateRequiresApproval)
         case .notFound: return i18n.text(.helperStateNotFound)
         }

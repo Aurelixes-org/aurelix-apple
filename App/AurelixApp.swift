@@ -249,6 +249,12 @@ private struct MenuBarContentView: View {
         ))
         .disabled(!appStore.tunHelperInstalled && !appStore.tunModeEnabled)
 
+        if appStore.helperUpdateRequired {
+            Button(i18n.text(.menuUpdateHelper)) {
+                Task { _ = await appStore.installHelper() }
+            }
+        }
+
         Menu(i18n.format(.menuRoutingModeFormat, localizedProxyMode(appStore.proxyMode))) {
             Picker("", selection: Binding(
                 get: { appStore.proxyMode },

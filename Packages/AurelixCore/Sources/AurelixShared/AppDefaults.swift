@@ -106,12 +106,27 @@ public enum AppDefaults {
         public static let tokenExpiryLeewaySeconds: TimeInterval = 60
 
         /// Mihomo kernel startup & UDS readiness timeouts.
-        public static let kernelReadinessTimeoutSeconds: TimeInterval = 6.0
+        public static let kernelReadinessTimeoutSeconds: TimeInterval = 15.0
+        public static let kernelReadinessProbeTimeoutSeconds: TimeInterval = 2.0
         public static let kernelReconnectTimeoutSeconds: TimeInterval = 4.0
         public static let kernelQuickProbeTimeoutSeconds: TimeInterval = 1.5
         public static let kernelGracefulStopTimeoutSeconds: TimeInterval = 2.0
         public static let kernelPollIntervalNanoseconds: UInt64 = 20_000_000
         public static let kernelExitPollIntervalNanoseconds: UInt64 = 50_000_000
+
+        /// Privileged Helper IPC & daemon startup timeouts.
+        public static let helperPingTimeoutSeconds: TimeInterval = 3.0
+        public static let helperStartMihomoTimeoutSeconds: TimeInterval = 25.0
+        public static let helperStopMihomoTimeoutSeconds: TimeInterval = 10.0
+        public static let helperInstallReadyTimeoutSeconds: TimeInterval = 8.0
+        public static let helperMihomoSocketReadyTimeoutSeconds: TimeInterval = 15.0
+        /// Backoff schedule for transient Helper UDS connection failures (e.g. post-reboot launchd warm-up).
+        public static let helperRetryDelaysNanoseconds: [UInt64] = [
+            150_000_000,
+            300_000_000,
+            600_000_000,
+            1_000_000_000,
+        ]
 
         /// Mihomo UDS control plane & latency probe timeouts.
         public static let mihomoUDSRequestTimeoutSeconds: TimeInterval = 15

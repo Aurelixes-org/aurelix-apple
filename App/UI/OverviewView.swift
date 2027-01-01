@@ -11,6 +11,11 @@ private enum PlanCardTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private enum HelperUpdatePromptContext {
+    case quickConnect
+    case enableTun
+}
+
 struct OverviewView: View {
     @ObservedObject var appStore: AppStore
     @ObservedObject var accountStore: AccountStore
@@ -25,6 +30,7 @@ struct OverviewView: View {
     @State private var syncingPlanId: String?
     @State private var syncedPlanFeedbackId: String?
     @State private var showFirstConnectTunPrompt = false
+    @State private var pendingHelperUpdateContext: HelperUpdatePromptContext?
     @State private var copiedTerminalProxy = false
     @State private var expandedDevicePlanIDs: Set<String> = []
     @State private var pendingUnbindDevice: ClientDevice?
@@ -78,10 +84,14 @@ struct OverviewView: View {
                 Task {
                     isTogglingConnection = true
                     defer { isTogglingConnection = false }
-                    await appStore.installHelper()
-                    await appStore.setSystemProxyEnabled(true)
-                    if appStore.tunHelperInstalled {
-                        await appStore.setTunModeEnabled(true)
+                    let installed = await appStore.installHelper()
+                    if installed {
+                        let tunStarted = await appStore.setTunModeEnabled(true)
+                        if tunStarted {
+                            await appStore.setSystemProxyEnabled(true, skipEligibilityCheck: true)
+                        }
+                    } else if appStore.lastErrorNotice == nil {
+                        await appStore.setSystemProxyEnabled(true)
                     }
                 }
             }
@@ -95,6 +105,53 @@ struct OverviewView: View {
             }
         } message: {
             Text(i18n.text(.tunPromptMessage))
+        }
+        .alert(
+            i18n.text(.tunUpdatePromptTitle),
+            isPresented: Binding(
+                get: { pendingHelperUpdateContext != nil },
+                set: { if !$0 { pendingHelperUpdateContext = nil } }
+            )
+        ) {
+            Button(i18n.text(.tunUpdatePromptAction)) {
+                let context = pendingHelperUpdateContext
+                pendingHelperUpdateContext = nil
+                Task {
+                    switch context {
+                    case .quickConnect:
+                        isTogglingConnection = true
+                        defer { isTogglingConnection = false }
+                        let updated = await appStore.installHelper()
+                        if updated {
+                            await appStore.toggleQuickConnect()
+                        }
+                    case .enableTun:
+                        isTogglingTun = true
+                        defer { isTogglingTun = false }
+                        let updated = await appStore.installHelper()
+                        if updated {
+                            await appStore.setTunModeEnabled(true)
+                        }
+                    case .none:
+                        break
+                    }
+                }
+            }
+            if pendingHelperUpdateContext == .quickConnect {
+                Button(i18n.text(.tunUpdatePromptUseSystemProxy)) {
+                    pendingHelperUpdateContext = nil
+                    Task {
+                        isTogglingConnection = true
+                        defer { isTogglingConnection = false }
+                        await appStore.setSystemProxyEnabled(true)
+                    }
+                }
+            }
+            Button(i18n.text(.cancel), role: .cancel) {
+                pendingHelperUpdateContext = nil
+            }
+        } message: {
+            Text(i18n.text(.tunUpdatePromptMessage))
         }
         .alert(
             i18n.text(.unbindCurrentConfirmTitle),
@@ -196,15 +253,19 @@ struct OverviewView: View {
                     .disabled(isConnectionBusy)
                 } else {
                     Button {
-                        appStore.refreshHelperStatus()
-                        if !appStore.tunHelperInstalled && !hasPromptedTunHelper {
-                            showFirstConnectTunPrompt = true
-                        } else {
-                            Task {
-                                isTogglingConnection = true
-                                defer { isTogglingConnection = false }
-                                await appStore.toggleQuickConnect()
+                        Task {
+                            isTogglingConnection = true
+                            defer { isTogglingConnection = false }
+                            let helperState = await appStore.verifyHelperStatus()
+                            if helperState == .needsUpdate {
+                                pendingHelperUpdateContext = .quickConnect
+                                return
                             }
+                            if helperState != .enabled && !hasPromptedTunHelper {
+                                showFirstConnectTunPrompt = true
+                                return
+                            }
+                            await appStore.toggleQuickConnect()
                         }
                     } label: {
                         HStack(spacing: 6) {
@@ -275,9 +336,16 @@ struct OverviewView: View {
                             Task {
                                 isTogglingTun = true
                                 defer { isTogglingTun = false }
-                                if enabled && !appStore.tunHelperInstalled {
-                                    await appStore.installHelper()
-                                    guard appStore.tunHelperInstalled else { return }
+                                if enabled {
+                                    let helperState = await appStore.verifyHelperStatus()
+                                    if helperState == .needsUpdate {
+                                        pendingHelperUpdateContext = .enableTun
+                                        return
+                                    }
+                                    if helperState != .enabled {
+                                        let installed = await appStore.installHelper()
+                                        guard installed else { return }
+                                    }
                                 }
                                 await appStore.setTunModeEnabled(enabled)
                             }

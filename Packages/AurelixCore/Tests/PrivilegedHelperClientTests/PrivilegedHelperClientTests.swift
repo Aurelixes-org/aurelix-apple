@@ -10,11 +10,11 @@ final class PrivilegedHelperClientTests: XCTestCase {
         unlink(socketPath)
         defer { unlink(socketPath) }
 
-        let serverFD = try bindAndListenUDS(at: socketPath)
+        let serverFD = try Self.bindAndListenUDS(at: socketPath)
         defer { close(serverFD) }
 
         let serverTask = Task.detached {
-            for _ in 0..<2 {
+            for _ in 0..<3 {
                 let clientFD = accept(serverFD, nil, nil)
                 guard clientFD >= 0 else { break }
                 defer { close(clientFD) }
@@ -29,11 +29,17 @@ final class PrivilegedHelperClientTests: XCTestCase {
                 let response: HelperIPCResponse
                 switch request?.command {
                 case .ping:
-                    response = HelperIPCResponse(ok: true, helperVersion: "1.0.0", mihomoRunning: false)
+                    response = HelperIPCResponse(
+                        ok: true,
+                        helperVersion: HelperConstants.helperVersion,
+                        protocolVersion: HelperConstants.protocolVersion,
+                        mihomoRunning: false
+                    )
                 case .startMihomo:
                     response = HelperIPCResponse(
                         ok: true,
-                        helperVersion: "1.0.0",
+                        helperVersion: HelperConstants.helperVersion,
+                        protocolVersion: HelperConstants.protocolVersion,
                         mihomoRunning: true,
                         mihomoPid: 4242,
                         mihomoSocketPath: request?.mihomoSocketPath
@@ -48,12 +54,16 @@ final class PrivilegedHelperClientTests: XCTestCase {
             }
         }
 
-        let client = PrivilegedHelperClient(socketPath: socketPath)
+        let client = PrivilegedHelperClient(socketPath: socketPath, retryDelaysNanoseconds: [50_000_000])
 
         let pingResp = try await client.ping()
         XCTAssertTrue(pingResp.ok)
-        XCTAssertEqual(pingResp.helperVersion, "1.0.0")
+        XCTAssertEqual(pingResp.helperVersion, HelperConstants.helperVersion)
+        XCTAssertEqual(pingResp.protocolVersion, HelperConstants.protocolVersion)
         XCTAssertFalse(pingResp.mihomoRunning)
+
+        let compatResp = try await client.checkCompatibility()
+        XCTAssertTrue(compatResp.ok)
 
         let startResp = try await client.startMihomo(
             binaryPath: "/Applications/Aurelix.app/Contents/Helpers/aurelix-core",
@@ -69,8 +79,132 @@ final class PrivilegedHelperClientTests: XCTestCase {
         await serverTask.value
     }
 
+    func testLegacyHelperWithoutProtocolVersionThrowsProtocolIncompatible() async throws {
+        let socketPath = "/tmp/aurelix-helper-legacy-\(getpid())-\(Int.random(in: 1000...9999)).sock"
+        unlink(socketPath)
+        defer { unlink(socketPath) }
+
+        let serverFD = try Self.bindAndListenUDS(at: socketPath)
+        defer { close(serverFD) }
+
+        let serverTask = Task.detached {
+            let clientFD = accept(serverFD, nil, nil)
+            guard clientFD >= 0 else { return }
+            defer { close(clientFD) }
+
+            var buf = [UInt8](repeating: 0, count: 4096)
+            _ = read(clientFD, &buf, buf.count)
+
+            // Exact legacy v1.0.0 JSON format without `protocolVersion` or `errorCode`.
+            let legacyJSON = "{\"ok\":true,\"helperVersion\":\"1.0.0\",\"mihomoRunning\":false}\n"
+            let data = Data(legacyJSON.utf8)
+            _ = data.withUnsafeBytes { write(clientFD, $0.baseAddress!, data.count) }
+        }
+
+        let client = PrivilegedHelperClient(socketPath: socketPath, retryDelaysNanoseconds: [])
+        do {
+            _ = try await client.checkCompatibility()
+            XCTFail("Expected protocolIncompatible")
+        } catch let error as PrivilegedHelperError {
+            XCTAssertEqual(
+                error,
+                .protocolIncompatible(
+                    installedVersion: "1.0.0",
+                    expectedVersion: HelperConstants.helperVersion
+                )
+            )
+        }
+
+        await serverTask.value
+    }
+
+    func testLegacyBinaryPathRejectionMapsToProtocolIncompatible() async throws {
+        let socketPath = "/tmp/aurelix-helper-reject-\(getpid())-\(Int.random(in: 1000...9999)).sock"
+        unlink(socketPath)
+        defer { unlink(socketPath) }
+
+        let serverFD = try Self.bindAndListenUDS(at: socketPath)
+        defer { close(serverFD) }
+
+        let serverTask = Task.detached {
+            let clientFD = accept(serverFD, nil, nil)
+            guard clientFD >= 0 else { return }
+            defer { close(clientFD) }
+
+            var buf = [UInt8](repeating: 0, count: 4096)
+            _ = read(clientFD, &buf, buf.count)
+
+            let legacyJSON = "{\"ok\":false,\"helperVersion\":\"1.0.0\",\"mihomoRunning\":false,\"errorMessage\":\"Invalid Mihomo helper binary path.\"}\n"
+            let data = Data(legacyJSON.utf8)
+            _ = data.withUnsafeBytes { write(clientFD, $0.baseAddress!, data.count) }
+        }
+
+        let client = PrivilegedHelperClient(socketPath: socketPath, retryDelaysNanoseconds: [])
+        do {
+            _ = try await client.startMihomo(
+                binaryPath: "/Applications/Aurelix.app/Contents/Helpers/aurelix-core",
+                configPath: "/tmp/config.runtime.yaml",
+                workingDirectory: "/tmp"
+            )
+            XCTFail("Expected protocolIncompatible")
+        } catch let error as PrivilegedHelperError {
+            XCTAssertEqual(
+                error,
+                .protocolIncompatible(
+                    installedVersion: "1.0.0",
+                    expectedVersion: HelperConstants.helperVersion
+                )
+            )
+        }
+
+        await serverTask.value
+    }
+
+    func testDelayedSocketCreationSucceedsWithBackoffRetry() async throws {
+        let socketPath = "/tmp/aurelix-helper-delayed-\(getpid())-\(Int.random(in: 1000...9999)).sock"
+        unlink(socketPath)
+        defer { unlink(socketPath) }
+
+        let serverTask = Task.detached {
+            // Simulate post-reboot LaunchDaemon taking ~200ms before binding & listening.
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard let serverFD = try? Self.bindAndListenUDS(at: socketPath) else { return }
+            defer { close(serverFD) }
+
+            let clientFD = accept(serverFD, nil, nil)
+            guard clientFD >= 0 else { return }
+            defer { close(clientFD) }
+
+            var buf = [UInt8](repeating: 0, count: 4096)
+            _ = read(clientFD, &buf, buf.count)
+
+            let response = HelperIPCResponse(
+                ok: true,
+                helperVersion: HelperConstants.helperVersion,
+                protocolVersion: HelperConstants.protocolVersion,
+                mihomoRunning: false
+            )
+            var out = (try? JSONEncoder().encode(response)) ?? Data()
+            out.append(0x0A)
+            _ = out.withUnsafeBytes { write(clientFD, $0.baseAddress!, out.count) }
+        }
+
+        let client = PrivilegedHelperClient(
+            socketPath: socketPath,
+            retryDelaysNanoseconds: [100_000_000, 150_000_000, 250_000_000]
+        )
+        let response = try await client.checkCompatibility()
+        XCTAssertTrue(response.ok)
+        XCTAssertEqual(response.protocolVersion, HelperConstants.protocolVersion)
+
+        await serverTask.value
+    }
+
     func testMissingSocketThrowsSocketNotFound() async {
-        let client = PrivilegedHelperClient(socketPath: "/tmp/aurelix-nonexistent-\(UUID().uuidString).sock")
+        let client = PrivilegedHelperClient(
+            socketPath: "/tmp/aurelix-nonexistent-\(UUID().uuidString).sock",
+            retryDelaysNanoseconds: [20_000_000]
+        )
         do {
             _ = try await client.ping()
             XCTFail("Expected socketNotFound")
@@ -85,7 +219,7 @@ final class PrivilegedHelperClientTests: XCTestCase {
         }
     }
 
-    private func bindAndListenUDS(at path: String) throws -> Int32 {
+    private static func bindAndListenUDS(at path: String) throws -> Int32 {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))

@@ -82,6 +82,10 @@ public final class AppStore: ObservableObject {
         helperInstallState == .enabled
     }
 
+    public var helperUpdateRequired: Bool {
+        helperInstallState == .needsUpdate
+    }
+
     public let trafficStore = TrafficStore()
     public let connectionStore = ConnectionStore()
     public let logStore = LogStore()
@@ -164,6 +168,9 @@ public final class AppStore: ObservableObject {
         await accountStore.bootstrap()
         refreshLaunchAtLoginStatus()
         refreshHelperStatus()
+        Task { [weak self] in
+            await self?.verifyHelperStatus()
+        }
 
         if let active = accountStore.activeProfile {
             activeSourceProfileURL = await accountStore.profileManager.fileURL(for: active)
@@ -173,9 +180,11 @@ public final class AppStore: ObservableObject {
     }
 
     public func startKernel() async {
-        guard !lifecycleState.isRunning else { return }
-        refreshHelperStatus()
-        if tunHelperInstalled {
+        guard !lifecycleState.isRunning,
+              lifecycleState != .starting,
+              lifecycleState != .stopping else { return }
+        let helperState = await verifyHelperStatus()
+        if helperState == .enabled {
             await startPrivilegedKernel(tunEnabled: tunModeEnabled)
             return
         }
@@ -210,9 +219,16 @@ public final class AppStore: ObservableObject {
 
     @discardableResult
     private func startPrivilegedKernel(tunEnabled enableTun: Bool) async -> Bool {
+        guard lifecycleState != .starting, lifecycleState != .stopping else {
+            return false
+        }
         lastErrorNotice = nil
-        refreshHelperStatus()
-        guard helperInstallState == .enabled else {
+        let currentHelperState = await verifyHelperStatus()
+        if currentHelperState == .needsUpdate {
+            lastErrorNotice = .helperUpdateRequired
+            return false
+        }
+        guard currentHelperState == .enabled else {
             lastErrorNotice = .tunHelperRequired
             return false
         }
@@ -287,6 +303,18 @@ public final class AppStore: ObservableObject {
             }
             await proxySyncTask.value
             return true
+        } catch let helperError as PrivilegedHelperError where {
+            switch helperError {
+            case .protocolIncompatible, .decodingFailed: return true
+            default: return false
+            }
+        }() {
+            tunModeEnabled = false
+            helperInstallState = .needsUpdate
+            lifecycleState = .stopped
+            lastErrorNotice = .helperUpdateRequired
+            logStore.append(level: "warning", message: helperError.localizedDescription)
+            return false
         } catch {
             tunModeEnabled = false
             lifecycleState = .failed(error.localizedDescription)
@@ -664,17 +692,31 @@ public final class AppStore: ObservableObject {
         helperInstallState = helperServiceManager.status()
     }
 
-    public func installHelper() async {
+    @discardableResult
+    public func verifyHelperStatus() async -> HelperDaemonInstallState {
+        let state = await helperServiceManager.probeStatus(using: helperClient)
+        helperInstallState = state
+        return state
+    }
+
+    @discardableResult
+    public func installHelper() async -> Bool {
         lastErrorNotice = nil
+        if isRunningPrivilegedKernel || tunModeEnabled {
+            await stopKernel()
+        }
         do {
             helperInstallState = try await helperServiceManager.install()
             logStore.append(level: "info", message: "Installed network service (\(helperInstallState.displayName)).")
+            return helperInstallState == .enabled
         } catch HelperServiceInstallError.userCancelled {
             refreshHelperStatus()
+            return false
         } catch {
             lastErrorNotice = AppNoticeMapper.map(error)
             logStore.append(level: "error", message: "Helper install failed: \(error.localizedDescription)")
             refreshHelperStatus()
+            return false
         }
     }
 
@@ -699,20 +741,25 @@ public final class AppStore: ObservableObject {
         helperServiceManager.openSystemSettingsLoginItems()
     }
 
+    @discardableResult
     public func setTunModeEnabled(
         _ enable: Bool,
         persistPreference: Bool = true,
         skipEligibilityCheck: Bool = false
-    ) async {
+    ) async -> Bool {
         lastErrorNotice = nil
         if enable {
             if !skipEligibilityCheck && !systemProxyEnabled {
-                guard await validateAndBindForConnection() else { return }
+                guard await validateAndBindForConnection() else { return false }
             }
-            refreshHelperStatus()
-            guard helperInstallState == .enabled else {
+            let currentHelperState = await verifyHelperStatus()
+            if currentHelperState == .needsUpdate {
+                lastErrorNotice = .helperUpdateRequired
+                return false
+            }
+            guard currentHelperState == .enabled else {
                 lastErrorNotice = .tunHelperRequired
-                return
+                return false
             }
 
             // Fast hot-toggle path: privileged Mihomo is already running -> PATCH tun.enable=true
@@ -722,7 +769,7 @@ public final class AppStore: ObservableObject {
                     if persistPreference {
                         preferredTunModeEnabled = true
                     }
-                    return
+                    return true
                 }
                 do {
                     try prepareRuntimeConfig(
@@ -742,7 +789,7 @@ public final class AppStore: ObservableObject {
                     }
                     syncConnectionGuardLifecycle()
                     logStore.append(level: "info", message: "Hot-enabled TUN mode on privileged Mihomo kernel.")
-                    return
+                    return true
                 } catch {
                     logStore.append(
                         level: "warning",
@@ -758,11 +805,12 @@ public final class AppStore: ObservableObject {
                 }
                 syncConnectionGuardLifecycle()
             }
+            return started
         } else {
             if persistPreference {
                 preferredTunModeEnabled = false
             }
-            guard tunModeEnabled else { return }
+            guard tunModeEnabled else { return true }
 
             // Always restore system DNS and flush Fake-IP cache when leaving TUN mode.
             try? await systemProxyManager.disableTunDNS()
@@ -783,7 +831,7 @@ public final class AppStore: ObservableObject {
                         level: "info",
                         message: "Hot-disabled TUN mode; keeping privileged Mihomo running for System Proxy (127.0.0.1:\(mixedPort))."
                     )
-                    return
+                    return true
                 } catch {
                     logStore.append(
                         level: "warning",
@@ -816,6 +864,7 @@ public final class AppStore: ObservableObject {
                     await setSystemProxyEnabled(false, persistPreference: false)
                 }
             }
+            return true
         }
     }
 
@@ -836,6 +885,8 @@ public final class AppStore: ObservableObject {
     }
 
     public func toggleQuickConnect() async {
+        guard lifecycleState != .starting, lifecycleState != .stopping else { return }
+
         if systemProxyEnabled || tunModeEnabled {
             // Disconnect without overwriting the user's remembered System Proxy / TUN preferences.
             if systemProxyEnabled {
@@ -851,12 +902,15 @@ public final class AppStore: ObservableObject {
             guard await validateAndBindForConnection() else { return }
 
             // Restore the user's remembered System Proxy / TUN choices.
-            refreshHelperStatus()
-            let shouldEnableTun = preferredTunModeEnabled && tunHelperInstalled
+            let helperState = await verifyHelperStatus()
+            let shouldEnableTun = preferredTunModeEnabled && (helperState == .enabled)
             let shouldEnableSystemProxy = preferredSystemProxyEnabled || !shouldEnableTun
 
             if shouldEnableTun {
-                await setTunModeEnabled(true, persistPreference: false, skipEligibilityCheck: true)
+                let tunStarted = await setTunModeEnabled(true, persistPreference: false, skipEligibilityCheck: true)
+                // Stop immediately on failure so we preserve the error notice and never launch a
+                // second conflicting kernel startup inside `setSystemProxyEnabled`.
+                guard tunStarted else { return }
             }
             if shouldEnableSystemProxy {
                 await setSystemProxyEnabled(true, persistPreference: false, skipEligibilityCheck: true)
@@ -977,6 +1031,9 @@ public final class AppStore: ObservableObject {
     /// Called when the app returns to the foreground (e.g. after unbinding a device on the web portal).
     public func handleAppDidBecomeActive() async {
         refreshHelperStatus()
+        Task { [weak self] in
+            await self?.verifyHelperStatus()
+        }
         guard accountStore.isAuthenticated else { return }
 
         if let lastRefresh = accountStore.lastAccountRefreshAt,
@@ -1234,7 +1291,9 @@ public final class AppStore: ObservableObject {
     ) async throws -> MihomoVersion {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if let version = try? await client.getVersion() {
+            if let version = try? await client.getVersion(
+                timeout: AppDefaults.Timing.kernelReadinessProbeTimeoutSeconds
+            ) {
                 return version
             }
             try await Task.sleep(nanoseconds: AppDefaults.Timing.kernelPollIntervalNanoseconds)

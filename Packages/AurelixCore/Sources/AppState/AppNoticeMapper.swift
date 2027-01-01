@@ -60,6 +60,19 @@ enum AppNoticeMapper {
             }
         }
 
+        if let ipcError = error as? PrivilegedHelperError {
+            switch ipcError {
+            case .protocolIncompatible, .decodingFailed:
+                return .helperUpdateRequired
+            case .socketNotFound(let path):
+                return .helperUnavailable(detail: path)
+            case .connectionFailed(let reason):
+                return .helperUnavailable(detail: reason)
+            case .helperRejected(let message):
+                return .helperRejected(detail: message)
+            }
+        }
+
         return .raw(error.localizedDescription)
     }
 }

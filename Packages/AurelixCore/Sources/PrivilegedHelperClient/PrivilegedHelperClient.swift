@@ -3,10 +3,11 @@ import Darwin
 import Foundation
 import Network
 
-public enum PrivilegedHelperError: LocalizedError, Sendable {
+public enum PrivilegedHelperError: LocalizedError, Sendable, Equatable {
     case socketNotFound(String)
     case connectionFailed(String)
     case helperRejected(String)
+    case protocolIncompatible(installedVersion: String?, expectedVersion: String)
     case decodingFailed(String)
 
     public var errorDescription: String? {
@@ -17,6 +18,9 @@ public enum PrivilegedHelperError: LocalizedError, Sendable {
             return "Failed to communicate with Privileged Helper: \(reason)"
         case .helperRejected(let message):
             return "Privileged Helper rejected request: \(message)"
+        case .protocolIncompatible(let installed, let expected):
+            let current = installed ?? "legacy"
+            return "Privileged Helper version (\(current)) is incompatible with this version of Aurelix (expected \(expected)). Please update the system network service."
         case .decodingFailed(let reason):
             return "Failed to decode Privileged Helper response: \(reason)"
         }
@@ -27,20 +31,75 @@ public enum PrivilegedHelperError: LocalizedError, Sendable {
 /// using newline-delimited JSON messages.
 public actor PrivilegedHelperClient {
     public let socketPath: String
+    private let retryDelaysNanoseconds: [UInt64]
     private let queue = DispatchQueue(label: "link.aurelixes.macos.helper-client")
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
-    public init(socketPath: String = AppPaths.default.helperSocketPath) {
+    public init(
+        socketPath: String = AppPaths.default.helperSocketPath,
+        retryDelaysNanoseconds: [UInt64] = AppDefaults.Timing.helperRetryDelaysNanoseconds
+    ) {
         self.socketPath = socketPath
+        self.retryDelaysNanoseconds = retryDelaysNanoseconds
     }
 
-    public func ping() async throws -> HelperIPCResponse {
-        try await send(HelperIPCRequest(command: .ping))
+    public func ping(
+        timeout: TimeInterval = AppDefaults.Timing.helperPingTimeoutSeconds,
+        retryOnTransientFailure: Bool = true
+    ) async throws -> HelperIPCResponse {
+        try await send(
+            HelperIPCRequest(command: .ping),
+            timeout: timeout,
+            retryOnTransientFailure: retryOnTransientFailure
+        )
     }
 
-    public func status() async throws -> HelperIPCResponse {
-        try await send(HelperIPCRequest(command: .status))
+    public func status(
+        timeout: TimeInterval = AppDefaults.Timing.helperPingTimeoutSeconds,
+        retryOnTransientFailure: Bool = true
+    ) async throws -> HelperIPCResponse {
+        try await send(
+            HelperIPCRequest(command: .status),
+            timeout: timeout,
+            retryOnTransientFailure: retryOnTransientFailure
+        )
+    }
+
+    /// Probes the running Helper daemon and verifies its IPC protocol version and daemon version
+    /// match this build of Aurelix.
+    @discardableResult
+    public func checkCompatibility(
+        expectedProtocolVersion: Int = HelperConstants.protocolVersion,
+        expectedHelperVersion: String = HelperConstants.helperVersion,
+        timeout: TimeInterval = AppDefaults.Timing.helperPingTimeoutSeconds,
+        retryOnTransientFailure: Bool = true
+    ) async throws -> HelperIPCResponse {
+        let response = try await ping(
+            timeout: timeout,
+            retryOnTransientFailure: retryOnTransientFailure
+        )
+
+        guard response.ok else {
+            if Self.isProtocolIncompatibilityResponse(response) {
+                throw PrivilegedHelperError.protocolIncompatible(
+                    installedVersion: response.helperVersion,
+                    expectedVersion: expectedHelperVersion
+                )
+            }
+            throw PrivilegedHelperError.helperRejected(response.errorMessage ?? "Unknown error")
+        }
+
+        let remoteProtocolVersion = response.protocolVersion ?? 0
+        guard remoteProtocolVersion >= expectedProtocolVersion,
+              response.helperVersion == expectedHelperVersion else {
+            throw PrivilegedHelperError.protocolIncompatible(
+                installedVersion: response.helperVersion,
+                expectedVersion: expectedHelperVersion
+            )
+        }
+
+        return response
     }
 
     public func startMihomo(
@@ -56,15 +115,29 @@ public actor PrivilegedHelperClient {
             workingDirectory: workingDirectory,
             mihomoSocketPath: mihomoSocketPath
         )
-        let response = try await send(request)
+        let response = try await send(
+            request,
+            timeout: AppDefaults.Timing.helperStartMihomoTimeoutSeconds,
+            retryOnTransientFailure: true
+        )
         guard response.ok else {
+            if Self.isProtocolIncompatibilityResponse(response) {
+                throw PrivilegedHelperError.protocolIncompatible(
+                    installedVersion: response.helperVersion,
+                    expectedVersion: HelperConstants.helperVersion
+                )
+            }
             throw PrivilegedHelperError.helperRejected(response.errorMessage ?? "Unknown error")
         }
         return response
     }
 
     public func stopMihomo() async throws -> HelperIPCResponse {
-        let response = try await send(HelperIPCRequest(command: .stopMihomo))
+        let response = try await send(
+            HelperIPCRequest(command: .stopMihomo),
+            timeout: AppDefaults.Timing.helperStopMihomoTimeoutSeconds,
+            retryOnTransientFailure: true
+        )
         guard response.ok else {
             throw PrivilegedHelperError.helperRejected(response.errorMessage ?? "Unknown error")
         }
@@ -133,19 +206,49 @@ public actor PrivilegedHelperClient {
 
     // MARK: - UDS Transport
 
-    public func send(_ request: HelperIPCRequest, timeout: TimeInterval = 15) async throws -> HelperIPCResponse {
-        guard FileManager.default.fileExists(atPath: socketPath) else {
-            throw PrivilegedHelperError.socketNotFound(socketPath)
-        }
-
+    public func send(
+        _ request: HelperIPCRequest,
+        timeout: TimeInterval = AppDefaults.Timing.helperStartMihomoTimeoutSeconds,
+        retryOnTransientFailure: Bool = true
+    ) async throws -> HelperIPCResponse {
         var payload = try encoder.encode(request)
         payload.append(0x0A) // newline delimiter
 
-        let responseData = try await sendRaw(payload: payload, timeout: timeout)
-        do {
-            return try decoder.decode(HelperIPCResponse.self, from: responseData)
-        } catch {
-            throw PrivilegedHelperError.decodingFailed(error.localizedDescription)
+        let maxRetries = retryOnTransientFailure ? retryDelaysNanoseconds.count : 0
+        var attempt = 0
+
+        while true {
+            if !FileManager.default.fileExists(atPath: socketPath) {
+                if attempt < maxRetries {
+                    let delay = retryDelaysNanoseconds[attempt]
+                    attempt += 1
+                    try await Task.sleep(nanoseconds: delay)
+                    continue
+                }
+                throw PrivilegedHelperError.socketNotFound(socketPath)
+            }
+
+            do {
+                let responseData = try await sendRaw(payload: payload, timeout: timeout)
+                do {
+                    return try decoder.decode(HelperIPCResponse.self, from: responseData)
+                } catch {
+                    throw PrivilegedHelperError.decodingFailed(error.localizedDescription)
+                }
+            } catch let transportError as HelperTransportFailure {
+                switch transportError {
+                case .transientBeforeSend(let reason):
+                    if attempt < maxRetries {
+                        let delay = retryDelaysNanoseconds[attempt]
+                        attempt += 1
+                        try await Task.sleep(nanoseconds: delay)
+                        continue
+                    }
+                    throw PrivilegedHelperError.connectionFailed(reason)
+                case .permanent(let helperError):
+                    throw helperError
+                }
+            }
         }
     }
 
@@ -164,6 +267,20 @@ public actor PrivilegedHelperClient {
             session.start()
         }
     }
+
+    private nonisolated static func isProtocolIncompatibilityResponse(_ response: HelperIPCResponse) -> Bool {
+        if response.errorCode == .incompatibleProtocol {
+            return true
+        }
+        guard let message = response.errorMessage else { return false }
+        return message.localizedCaseInsensitiveContains("Invalid IPC JSON")
+            || message.localizedCaseInsensitiveContains("Invalid Mihomo helper binary path")
+    }
+}
+
+private enum HelperTransportFailure: Error {
+    case transientBeforeSend(String)
+    case permanent(PrivilegedHelperError)
 }
 
 private final class HelperUDSRequestSession: @unchecked Sendable {
@@ -174,6 +291,7 @@ private final class HelperUDSRequestSession: @unchecked Sendable {
     private let timeout: TimeInterval
     private var continuation: CheckedContinuation<Data, Error>?
     private var timer: DispatchSourceTimer?
+    private var hasSentPayload = false
 
     init(
         connection: NWConnection,
@@ -193,7 +311,12 @@ private final class HelperUDSRequestSession: @unchecked Sendable {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + timeout)
         timer.setEventHandler {
-            self.finish(.failure(PrivilegedHelperError.connectionFailed("Timed out waiting for Helper response.")))
+            let reason = "Timed out waiting for Helper response."
+            if self.hasSentPayload {
+                self.finish(.failure(HelperTransportFailure.permanent(.connectionFailed(reason))))
+            } else {
+                self.finish(.failure(HelperTransportFailure.transientBeforeSend(reason)))
+            }
         }
         self.timer = timer
         timer.resume()
@@ -203,15 +326,26 @@ private final class HelperUDSRequestSession: @unchecked Sendable {
             case .ready:
                 self.connection.send(content: self.payload, completion: .contentProcessed { sendError in
                     if let sendError {
-                        self.finish(.failure(PrivilegedHelperError.connectionFailed(sendError.localizedDescription)))
+                        self.finish(.failure(HelperTransportFailure.transientBeforeSend(sendError.localizedDescription)))
                         return
                     }
+                    self.hasSentPayload = true
                     self.readLoop(buffer: Data())
                 })
             case .failed(let error):
-                self.finish(.failure(PrivilegedHelperError.connectionFailed(error.localizedDescription)))
+                if self.hasSentPayload {
+                    self.finish(.failure(HelperTransportFailure.permanent(.connectionFailed(error.localizedDescription))))
+                } else {
+                    self.finish(.failure(HelperTransportFailure.transientBeforeSend(error.localizedDescription)))
+                }
             case .waiting(let error):
-                self.finish(.failure(PrivilegedHelperError.connectionFailed(error.localizedDescription)))
+                // Transient post-reboot socket race (ENOENT / EACCES / ECONNREFUSED); fail cleanly
+                // so the caller can back off and retry with a fresh NWConnection.
+                if self.hasSentPayload {
+                    self.finish(.failure(HelperTransportFailure.permanent(.connectionFailed(error.localizedDescription))))
+                } else {
+                    self.finish(.failure(HelperTransportFailure.transientBeforeSend(error.localizedDescription)))
+                }
             default:
                 break
             }
@@ -223,7 +357,7 @@ private final class HelperUDSRequestSession: @unchecked Sendable {
     private func readLoop(buffer: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
             if let error {
-                self.finish(.failure(PrivilegedHelperError.connectionFailed(error.localizedDescription)))
+                self.finish(.failure(HelperTransportFailure.permanent(.connectionFailed(error.localizedDescription))))
                 return
             }
 
@@ -241,7 +375,7 @@ private final class HelperUDSRequestSession: @unchecked Sendable {
                 if !nextBuffer.isEmpty {
                     self.finish(.success(nextBuffer))
                 } else {
-                    self.finish(.failure(PrivilegedHelperError.connectionFailed("Helper closed connection without a response.")))
+                    self.finish(.failure(HelperTransportFailure.permanent(.connectionFailed("Helper closed connection without a response."))))
                 }
                 return
             }

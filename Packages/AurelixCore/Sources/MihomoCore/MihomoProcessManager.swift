@@ -248,7 +248,9 @@ public actor MihomoProcessManager {
             }
 
             if FileManager.default.fileExists(atPath: paths.userSocketPath) {
-                if let version = try? await client.getVersion() {
+                if let version = try? await client.getVersion(
+                    timeout: AppDefaults.Timing.kernelReadinessProbeTimeoutSeconds
+                ) {
                     return version
                 }
             }

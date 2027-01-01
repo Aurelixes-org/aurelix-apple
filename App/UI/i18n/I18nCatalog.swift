@@ -63,6 +63,10 @@ enum I18nKey {
     case tunPromptMessage
     case tunPromptInstallAndConnect
     case tunPromptUseSystemProxy
+    case tunUpdatePromptTitle
+    case tunUpdatePromptMessage
+    case tunUpdatePromptAction
+    case tunUpdatePromptUseSystemProxy
     case overviewSystemProxyLabel
     case overviewTunModeLabel
     case overviewTerminalProxyCopy
@@ -230,10 +234,12 @@ enum I18nKey {
     case settingsHelperDaemonFormat
     case settingsHelperDaemonSubtitle
     case settingsHelperInstall
+    case settingsHelperUpdate
     case settingsHelperUninstall
     case settingsHelperOpenSystemSettings
     case helperStateNotRegistered
     case helperStateEnabled
+    case helperStateNeedsUpdate
     case helperStateRequiresApproval
     case helperStateNotFound
     case settingsAccountDeviceSection
@@ -255,6 +261,7 @@ enum I18nKey {
     case menuQuit
     case menuSystemProxy
     case menuEnhancedMode
+    case menuUpdateHelper
     case menuRoutingModeFormat
     case menuFavoriteNodes
     case menuQuickNodeFormat
@@ -327,6 +334,10 @@ enum I18nCatalog {
         case .tunPromptMessage: return "安装后可开启增强模式（TUN），接管全系统网络流量（包含终端与不支持系统代理的应用）。您也可以先使用系统代理，随时在设置中安装。"
         case .tunPromptInstallAndConnect: return "安装并连接"
         case .tunPromptUseSystemProxy: return "暂不安装，直接连接"
+        case .tunUpdatePromptTitle: return "更新系统网络服务？"
+        case .tunUpdatePromptMessage: return "检测到当前安装的系统网络服务版本过旧，与新版 Aurelix 不兼容。点击「更新并连接」即可原地升级并继续连接。"
+        case .tunUpdatePromptAction: return "更新并连接"
+        case .tunUpdatePromptUseSystemProxy: return "仅使用系统代理"
         case .overviewSystemProxyLabel: return "系统代理"
         case .overviewTunModeLabel: return "TUN 模式"
         case .overviewTerminalProxyCopy: return "终端代理命令"
@@ -494,10 +505,12 @@ enum I18nCatalog {
         case .settingsHelperDaemonFormat: return "系统网络服务"
         case .settingsHelperDaemonSubtitle: return "开启增强模式需先安装本地服务；未安装时系统代理可正常使用。"
         case .settingsHelperInstall: return "安装服务"
+        case .settingsHelperUpdate: return "更新服务"
         case .settingsHelperUninstall: return "卸载"
         case .settingsHelperOpenSystemSettings: return "前往系统设置"
         case .helperStateNotRegistered: return "未安装"
         case .helperStateEnabled: return "已启用"
+        case .helperStateNeedsUpdate: return "需要更新"
         case .helperStateRequiresApproval: return "待系统授权"
         case .helperStateNotFound: return "未就绪"
         case .settingsAccountDeviceSection: return "账号与设备"
@@ -519,6 +532,7 @@ enum I18nCatalog {
         case .menuQuit: return "退出 Aurelix"
         case .menuSystemProxy: return "系统代理"
         case .menuEnhancedMode: return "增强模式"
+        case .menuUpdateHelper: return "更新系统网络服务…"
         case .menuRoutingModeFormat: return "路由模式：%@"
         case .menuFavoriteNodes: return "收藏节点"
         case .menuQuickNodeFormat: return "快速切换（%@）"
@@ -591,6 +605,10 @@ enum I18nCatalog {
         case .tunPromptMessage: return "Installing enables Enhanced Mode (TUN) to route all system traffic, including terminal and apps that ignore system proxy. You can also continue with System Proxy and install anytime in Settings."
         case .tunPromptInstallAndConnect: return "Install & Connect"
         case .tunPromptUseSystemProxy: return "Use System Proxy"
+        case .tunUpdatePromptTitle: return "Update Network Service?"
+        case .tunUpdatePromptMessage: return "The installed system network service is outdated and incompatible with this version of Aurelix. Click \"Update & Connect\" to upgrade in place and continue."
+        case .tunUpdatePromptAction: return "Update & Connect"
+        case .tunUpdatePromptUseSystemProxy: return "Use System Proxy Only"
         case .overviewSystemProxyLabel: return "System Proxy"
         case .overviewTunModeLabel: return "TUN Mode"
         case .overviewTerminalProxyCopy: return "Terminal Proxy"
@@ -758,10 +776,12 @@ enum I18nCatalog {
         case .settingsHelperDaemonFormat: return "System Network Service"
         case .settingsHelperDaemonSubtitle: return "Required for Enhanced Mode. System Proxy works without it."
         case .settingsHelperInstall: return "Install Service"
+        case .settingsHelperUpdate: return "Update Service"
         case .settingsHelperUninstall: return "Uninstall"
         case .settingsHelperOpenSystemSettings: return "Open System Settings"
         case .helperStateNotRegistered: return "Not Installed"
         case .helperStateEnabled: return "Active"
+        case .helperStateNeedsUpdate: return "Update Required"
         case .helperStateRequiresApproval: return "Approval Needed"
         case .helperStateNotFound: return "Unavailable"
         case .settingsAccountDeviceSection: return "ACCOUNT & DEVICES"
@@ -783,6 +803,7 @@ enum I18nCatalog {
         case .menuQuit: return "Quit Aurelix"
         case .menuSystemProxy: return "System Proxy"
         case .menuEnhancedMode: return "Enhanced Mode"
+        case .menuUpdateHelper: return "Update Network Service…"
         case .menuRoutingModeFormat: return "Routing Mode: %@"
         case .menuFavoriteNodes: return "Favorite Nodes"
         case .menuQuickNodeFormat: return "Quick Node (%@)"
@@ -821,6 +842,12 @@ enum I18nCatalog {
                 return "当前设备已从套餐「\(planName)」解绑，已自动断开连接。"
             case .tunHelperRequired:
                 return "增强模式需要先在设置中安装并启用系统网络服务。"
+            case .helperUpdateRequired:
+                return "当前系统网络服务版本过旧，请点击更新服务后继续。"
+            case .helperUnavailable(let detail):
+                return "无法连接系统网络服务，请稍后重试或在设置中重新安装（\(detail)）。"
+            case .helperRejected(let detail):
+                return "系统网络服务拒绝了请求：\(detail)"
             case .invalidPortRange:
                 return "本地代理端口必须在 1024 到 65535 之间。"
             case .invalidCustomRuleInput:
@@ -888,6 +915,12 @@ enum I18nCatalog {
                 return "Disconnected automatically because this Mac was unbound from \"\(planName)\"."
             case .tunHelperRequired:
                 return "Enhanced Mode (TUN) requires the system network service to be installed and enabled in Settings."
+            case .helperUpdateRequired:
+                return "The installed system network service is outdated. Please update it to continue."
+            case .helperUnavailable(let detail):
+                return "Unable to reach the system network service. Please retry or reinstall it in Settings (\(detail))."
+            case .helperRejected(let detail):
+                return "The system network service rejected the request: \(detail)"
             case .invalidPortRange:
                 return "Local proxy port must be between 1024 and 65535."
             case .invalidCustomRuleInput:

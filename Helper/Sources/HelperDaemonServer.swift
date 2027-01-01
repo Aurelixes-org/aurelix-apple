@@ -13,14 +13,19 @@ final class HelperDaemonServer {
     private var serverFD: Int32 = -1
     private var runningProcess: Process?
     private var activeMihomoSocketPath: String?
+    private var activeClientPID: pid_t?
     private var clientExitMonitor: DispatchSourceProcess?
     private let stateLock = NSLock()
+    /// Serializes mutating lifecycle operations (`startMihomo` / `stopMihomo` / client-exit teardown)
+    /// while leaving lightweight `ping` / `status` queries non-blocking.
+    private let operationLock = NSLock()
 
     init(socketPath: String = AppPaths.default.helperSocketPath) {
         self.socketPath = socketPath
     }
 
     func run() throws -> Never {
+        signal(SIGPIPE, SIG_IGN)
         installSignalHandlers()
 
         unlink(socketPath)
@@ -47,26 +52,31 @@ final class HelperDaemonServer {
             raw[pathBytes.count] = 0
         }
 
+        // Bind with restrictive umask first, then listen(), and only open permissions (0666)
+        // after the socket is actively accepting connections to avoid bind-before-listen races.
+        let previousUmask = umask(0o077)
         let bindResult = withUnsafePointer(to: &addr) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
                 bind(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
+        let bindErr = errno
+        _ = umask(previousUmask)
         guard bindResult == 0 else {
+            close(fd)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(bindErr))
+        }
+
+        guard listen(fd, 16) == 0 else {
             let err = errno
             close(fd)
+            unlink(socketPath)
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
         }
 
         // Allow non-root Aurelix app to connect; every connection is authenticated
         // via `SecCodeCheckValidity` before any command is accepted.
         chmod(socketPath, 0o666)
-
-        guard listen(fd, 16) == 0 else {
-            let err = errno
-            close(fd)
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
-        }
 
         while true {
             let clientFD = accept(fd, nil, nil)
@@ -85,17 +95,34 @@ final class HelperDaemonServer {
     private func handleClient(fd: Int32) {
         defer { close(fd) }
 
+        var noSigPipe: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+
         let peerPID: pid_t
         switch verifier.verifyPeer(fileDescriptor: fd) {
         case .failure(let error):
-            sendResponse(HelperIPCResponse(ok: false, errorMessage: error.localizedDescription), to: fd)
+            sendResponse(
+                HelperIPCResponse(
+                    ok: false,
+                    errorMessage: error.localizedDescription,
+                    errorCode: .unauthorizedPeer
+                ),
+                to: fd
+            )
             return
         case .success(let pid):
             peerPID = pid
         }
 
         guard let requestData = readLine(from: fd, maxBytes: 65536) else {
-            sendResponse(HelperIPCResponse(ok: false, errorMessage: "Empty request."), to: fd)
+            sendResponse(
+                HelperIPCResponse(
+                    ok: false,
+                    errorMessage: "Empty request.",
+                    errorCode: .invalidRequest
+                ),
+                to: fd
+            )
             return
         }
 
@@ -103,7 +130,14 @@ final class HelperDaemonServer {
         do {
             request = try decoder.decode(HelperIPCRequest.self, from: requestData)
         } catch {
-            sendResponse(HelperIPCResponse(ok: false, errorMessage: "Invalid IPC JSON: \(error.localizedDescription)"), to: fd)
+            sendResponse(
+                HelperIPCResponse(
+                    ok: false,
+                    errorMessage: "Invalid IPC JSON: \(error.localizedDescription)",
+                    errorCode: .incompatibleProtocol
+                ),
+                to: fd
+            )
             return
         }
 
@@ -120,10 +154,16 @@ final class HelperDaemonServer {
             guard let binaryPath = request.binaryPath,
                   let configPath = request.configPath,
                   let workingDirectory = request.workingDirectory else {
-                return HelperIPCResponse(ok: false, errorMessage: "Missing required paths for startMihomo.")
+                return HelperIPCResponse(
+                    ok: false,
+                    errorMessage: "Missing required paths for startMihomo.",
+                    errorCode: .invalidRequest
+                )
             }
             let targetSocket = request.mihomoSocketPath ?? AppPaths.default.privilegedSocketPath
-            return startMihomo(
+            operationLock.lock()
+            defer { operationLock.unlock() }
+            return startMihomoLocked(
                 binaryPath: binaryPath,
                 configPath: configPath,
                 workingDirectory: workingDirectory,
@@ -132,12 +172,14 @@ final class HelperDaemonServer {
             )
 
         case .stopMihomo:
+            operationLock.lock()
+            defer { operationLock.unlock() }
             stopMihomoInternal()
             return currentStatusResponse(ok: true)
         }
     }
 
-    private func startMihomo(
+    private func startMihomoLocked(
         binaryPath: String,
         configPath: String,
         workingDirectory: String,
@@ -152,16 +194,28 @@ final class HelperDaemonServer {
         guard (standardizedBinary.hasSuffix("/Contents/Helpers/aurelix-core")
                 || standardizedBinary.hasSuffix("/Contents/Helpers/mihomo")),
               FileManager.default.isExecutableFile(atPath: standardizedBinary) else {
-            return HelperIPCResponse(ok: false, errorMessage: "Invalid Mihomo helper binary path.")
+            return HelperIPCResponse(
+                ok: false,
+                errorMessage: "Invalid Mihomo helper binary path.",
+                errorCode: .invalidPath
+            )
         }
 
         guard standardizedConfig.hasSuffix(".yaml"),
               FileManager.default.fileExists(atPath: standardizedConfig) else {
-            return HelperIPCResponse(ok: false, errorMessage: "Invalid Mihomo runtime config path.")
+            return HelperIPCResponse(
+                ok: false,
+                errorMessage: "Invalid Mihomo runtime config path.",
+                errorCode: .invalidPath
+            )
         }
 
         guard mihomoSocketPath.hasPrefix("/var/run/aurelix-") || mihomoSocketPath.hasPrefix("/tmp/aurelix-") else {
-            return HelperIPCResponse(ok: false, errorMessage: "Invalid Mihomo UDS path.")
+            return HelperIPCResponse(
+                ok: false,
+                errorMessage: "Invalid Mihomo UDS path.",
+                errorCode: .invalidPath
+            )
         }
 
         stopMihomoInternal()
@@ -227,16 +281,23 @@ final class HelperDaemonServer {
             try process.run()
         } catch {
             outputPipe.fileHandleForReading.readabilityHandler = nil
-            return HelperIPCResponse(ok: false, errorMessage: "Failed to launch Mihomo: \(error.localizedDescription)")
+            return HelperIPCResponse(
+                ok: false,
+                errorMessage: "Failed to launch Mihomo: \(error.localizedDescription)",
+                errorCode: .mihomoLaunchFailed
+            )
         }
 
         stateLock.lock()
         runningProcess = process
         activeMihomoSocketPath = mihomoSocketPath
+        activeClientPID = clientPID
         stateLock.unlock()
 
-        // Wait up to 5s for Mihomo to bind its UDS, then grant user-app access.
-        let deadline = Date().addingTimeInterval(5.0)
+        // Allow sufficient budget for cold-boot AMFI verification, GeoSite/GeoIP parsing,
+        // and initial utun/route setup before declaring startup timed out.
+        let timeoutSeconds = AppDefaults.Timing.helperMihomoSocketReadyTimeoutSeconds
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
         var socketReady = false
         while Date() < deadline {
             if !process.isRunning {
@@ -246,13 +307,16 @@ final class HelperDaemonServer {
                 stopMihomoInternal()
                 return HelperIPCResponse(
                     ok: false,
-                    errorMessage: "Mihomo exited prematurely (code \(process.terminationStatus)).\(suffix)"
+                    errorMessage: "Mihomo exited prematurely (code \(process.terminationStatus)).\(suffix)",
+                    errorCode: .mihomoExitedEarly
                 )
             }
             if FileManager.default.fileExists(atPath: mihomoSocketPath) {
                 chmod(mihomoSocketPath, 0o666)
-                socketReady = true
-                break
+                if Self.isUnixSocketAcceptingConnections(at: mihomoSocketPath) {
+                    socketReady = true
+                    break
+                }
             }
             usleep(20_000)
         }
@@ -263,12 +327,42 @@ final class HelperDaemonServer {
             stopMihomoInternal()
             return HelperIPCResponse(
                 ok: false,
-                errorMessage: "Mihomo control socket did not become ready within 5s.\(suffix)"
+                errorMessage: "Mihomo control socket did not become ready within \(Int(timeoutSeconds))s.\(suffix)",
+                errorCode: .mihomoStartupTimeout
             )
         }
 
         installClientExitMonitor(for: clientPID)
         return currentStatusResponse(ok: true)
+    }
+
+    /// Probes whether Mihomo's UDS is actually `listen()`ing before returning success to the app.
+    private static func isUnixSocketAcceptingConnections(at path: String) -> Bool {
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(path.utf8)
+        let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
+        guard pathBytes.count < maxLen else { return false }
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+            raw.copyBytes(from: pathBytes)
+            raw[pathBytes.count] = 0
+        }
+
+        var tv = timeval(tv_sec: 0, tv_usec: 200_000)
+        _ = withUnsafePointer(to: &tv) { ptr in
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+
+        let rc = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        return rc == 0
     }
 
     /// Watches the calling Aurelix app PID via kernel EVFILT_PROC (NOTE_EXIT) so if the
@@ -283,7 +377,7 @@ final class HelperDaemonServer {
             queue: .global(qos: .utility)
         )
         source.setEventHandler { [weak self] in
-            self?.stopMihomoInternal()
+            self?.handleMonitoredClientExit(pid: clientPID)
         }
 
         stateLock.lock()
@@ -296,8 +390,20 @@ final class HelperDaemonServer {
 
         // Guard against race where client exited before the monitor was resumed.
         if kill(clientPID, 0) == -1 && errno == ESRCH {
-            stopMihomoInternal()
+            handleMonitoredClientExit(pid: clientPID)
         }
+    }
+
+    private func handleMonitoredClientExit(pid: pid_t) {
+        operationLock.lock()
+        defer { operationLock.unlock() }
+
+        stateLock.lock()
+        let isStillActiveClient = (activeClientPID == pid)
+        stateLock.unlock()
+
+        guard isStillActiveClient else { return }
+        stopMihomoInternal()
     }
 
     private func stopMihomoInternal() {
@@ -307,6 +413,7 @@ final class HelperDaemonServer {
         let monitor = clientExitMonitor
         runningProcess = nil
         activeMihomoSocketPath = nil
+        activeClientPID = nil
         clientExitMonitor = nil
         stateLock.unlock()
 
@@ -328,7 +435,11 @@ final class HelperDaemonServer {
         }
     }
 
-    private func currentStatusResponse(ok: Bool, errorMessage: String? = nil) -> HelperIPCResponse {
+    private func currentStatusResponse(
+        ok: Bool,
+        errorMessage: String? = nil,
+        errorCode: HelperIPCErrorCode? = nil
+    ) -> HelperIPCResponse {
         stateLock.lock()
         let isRunning = runningProcess?.isRunning ?? false
         let pid = isRunning ? runningProcess?.processIdentifier : nil
@@ -338,10 +449,12 @@ final class HelperDaemonServer {
         return HelperIPCResponse(
             ok: ok,
             helperVersion: HelperConstants.helperVersion,
+            protocolVersion: HelperConstants.protocolVersion,
             mihomoRunning: isRunning,
             mihomoPid: pid,
             mihomoSocketPath: sock,
-            errorMessage: errorMessage
+            errorMessage: errorMessage,
+            errorCode: errorCode
         )
     }
 

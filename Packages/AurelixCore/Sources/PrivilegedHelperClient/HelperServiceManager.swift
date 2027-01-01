@@ -1,4 +1,5 @@
 import AurelixShared
+import CryptoKit
 import Foundation
 import ServiceManagement
 
@@ -22,8 +23,9 @@ public enum HelperServiceInstallError: LocalizedError, Sendable, Equatable {
     }
 }
 
-/// Manages installation, status, and removal of the privileged `link.aurelixes.macos.helper`
-/// LaunchDaemon using macOS's native administrator authorization dialog (Touch ID / password).
+/// Manages installation, status, upgrade detection, and removal of the privileged
+/// `link.aurelixes.macos.helper` LaunchDaemon using macOS's native administrator
+/// authorization dialog (Touch ID / password).
 public struct HelperServiceManager: Sendable {
     public let plistName: String
     public let helperSocketPath: String
@@ -39,10 +41,15 @@ public struct HelperServiceManager: Sendable {
         self.helperSocketPath = helperSocketPath
     }
 
+    /// Synchronous quick status check based on LaunchDaemon registration and installed binary hash.
+    /// Does NOT require `/var/run/aurelix-helper.sock` to already exist so post-reboot launchd warm-up
+    /// is never misclassified as "Not Installed".
     public func status() -> HelperDaemonInstallState {
         let fm = FileManager.default
-        if fm.fileExists(atPath: Self.installedPlistPath),
-           fm.fileExists(atPath: helperSocketPath) {
+        if fm.fileExists(atPath: Self.installedPlistPath) {
+            if installedBinaryMatchesBundled() == false {
+                return .needsUpdate
+            }
             return .enabled
         }
 
@@ -53,8 +60,51 @@ public struct HelperServiceManager: Sendable {
         return .notRegistered
     }
 
+    /// Active compatibility probe combining binary hash verification and a live IPC `ping`
+    /// (with transient backoff retries) to detect outdated / protocol-incompatible daemons.
+    public func probeStatus(using client: PrivilegedHelperClient) async -> HelperDaemonInstallState {
+        let quickState = status()
+        guard quickState == .enabled else {
+            return quickState
+        }
+
+        do {
+            _ = try await client.checkCompatibility()
+            return .enabled
+        } catch PrivilegedHelperError.protocolIncompatible, PrivilegedHelperError.decodingFailed {
+            return .needsUpdate
+        } catch PrivilegedHelperError.helperRejected(let message) {
+            if message.localizedCaseInsensitiveContains("SecCodeCheckValidity")
+                || message.localizedCaseInsensitiveContains("Invalid IPC JSON")
+                || message.localizedCaseInsensitiveContains("Invalid Mihomo helper binary path") {
+                return .needsUpdate
+            }
+            return .enabled
+        } catch {
+            // Daemon plist is installed; transient socket unavailability after reboot keeps state
+            // as `.enabled` unless the installed binary is already known to be outdated.
+            return installedBinaryMatchesBundled() == false ? .needsUpdate : .enabled
+        }
+    }
+
+    /// Returns `false` when both the installed Helper binary and the app's bundled Helper binary
+    /// are readable and their SHA-256 digests differ; returns `nil` when comparison is unavailable.
+    public func installedBinaryMatchesBundled() -> Bool? {
+        guard let bundledURL = resolveBundledHelperBinaryURL() else {
+            return nil
+        }
+        let installedURL = URL(fileURLWithPath: Self.installedBinaryPath)
+        guard FileManager.default.isReadableFile(atPath: installedURL.path),
+              let bundledDigest = Self.sha256Digest(ofFileAt: bundledURL),
+              let installedDigest = Self.sha256Digest(ofFileAt: installedURL) else {
+            return nil
+        }
+        return bundledDigest == installedDigest
+    }
+
     /// Prompts the user with the native macOS Touch ID / Administrator Password dialog,
-    /// installs `link.aurelixes.macos.helper` into `/Library/LaunchDaemons/`, and starts it immediately.
+    /// installs (or upgrades in place) `link.aurelixes.macos.helper` into `/Library/LaunchDaemons/`,
+    /// starts it immediately, and verifies IPC protocol readiness.
     public func install() async throws -> HelperDaemonInstallState {
         guard let bundledBinaryURL = resolveBundledHelperBinaryURL() else {
             let expected = Bundle.main.bundleURL
@@ -77,10 +127,13 @@ public struct HelperServiceManager: Sendable {
         let dstBin = Self.shellSingleQuoted(Self.installedBinaryPath)
         let srcPlist = Self.shellSingleQuoted(tempPlistURL.path)
         let dstPlist = Self.shellSingleQuoted(Self.installedPlistPath)
+        let helperSock = Self.shellSingleQuoted(helperSocketPath)
+        let mihomoSock = Self.shellSingleQuoted(AppPaths.default.privilegedSocketPath)
 
         let shellCommand = [
             "mkdir -p /Library/PrivilegedHelperTools /Library/LaunchDaemons",
             "launchctl bootout system/\(label) 2>/dev/null || true",
+            "rm -f \(helperSock) \(mihomoSock)",
             "cp -f \(srcBin) \(dstBin)",
             "chown root:wheel \(dstBin) && chmod 755 \(dstBin)",
             "cp -f \(srcPlist) \(dstPlist)",
@@ -92,13 +145,18 @@ public struct HelperServiceManager: Sendable {
 
         try await Self.runElevatedShellScript(shellCommand)
 
-        // Wait briefly for the root helper daemon to create its UDS socket.
-        let deadline = Date().addingTimeInterval(3.5)
+        // Wait for the newly installed helper daemon to listen and pass protocol verification.
+        let probeClient = PrivilegedHelperClient(
+            socketPath: helperSocketPath,
+            retryDelaysNanoseconds: []
+        )
+        let deadline = Date().addingTimeInterval(AppDefaults.Timing.helperInstallReadyTimeoutSeconds)
         while Date() < deadline {
-            if FileManager.default.fileExists(atPath: helperSocketPath) {
+            if FileManager.default.fileExists(atPath: helperSocketPath),
+               (try? await probeClient.checkCompatibility(timeout: 1.5, retryOnTransientFailure: false)) != nil {
                 return .enabled
             }
-            try await Task.sleep(nanoseconds: 120_000_000)
+            try await Task.sleep(nanoseconds: 150_000_000)
         }
 
         throw HelperServiceInstallError.daemonDidNotStart
@@ -136,6 +194,13 @@ public struct HelperServiceManager: Sendable {
                 .appendingPathComponent("Contents/Helpers/\(HelperConstants.helperBundleIdentifier)"),
         ]
         return candidates.first { fm.isExecutableFile(atPath: $0.path) }
+    }
+
+    private static func sha256Digest(ofFileAt url: URL) -> SHA256.Digest? {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+            return nil
+        }
+        return SHA256.hash(data: data)
     }
 
     private static func launchDaemonPlistXML() -> String {

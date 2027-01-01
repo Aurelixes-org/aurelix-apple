@@ -16,6 +16,9 @@ public enum AppNotice: Equatable, Sendable {
 
     // Settings & local controls
     case tunHelperRequired
+    case helperUpdateRequired
+    case helperUnavailable(detail: String)
+    case helperRejected(detail: String)
     case invalidPortRange
     case invalidCustomRuleInput
     case launchAtLoginFailed(detail: String)
