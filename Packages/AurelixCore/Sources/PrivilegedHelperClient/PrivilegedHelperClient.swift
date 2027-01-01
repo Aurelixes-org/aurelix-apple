@@ -1,7 +1,6 @@
 import AurelixShared
 import Darwin
 import Foundation
-import Network
 
 public enum PrivilegedHelperError: LocalizedError, Sendable, Equatable {
     case socketNotFound(String)
@@ -32,7 +31,11 @@ public enum PrivilegedHelperError: LocalizedError, Sendable, Equatable {
 public actor PrivilegedHelperClient {
     public let socketPath: String
     private let retryDelaysNanoseconds: [UInt64]
-    private let queue = DispatchQueue(label: "link.aurelixes.macos.helper-client")
+    private let queue = DispatchQueue(
+        label: "link.aurelixes.macos.helper-client",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
@@ -158,6 +161,9 @@ public actor PrivilegedHelperClient {
         guard fd >= 0 else { return }
         defer { Darwin.close(fd) }
 
+        var noSigPipe: Int32 = 1
+        _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+
         var tv = timeval(tv_sec: timeoutSeconds, tv_usec: 0)
         _ = withUnsafePointer(to: &tv) { ptr in
             Darwin.setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
@@ -253,18 +259,154 @@ public actor PrivilegedHelperClient {
     }
 
     private func sendRaw(payload: Data, timeout: TimeInterval) async throws -> Data {
-        let endpoint = NWEndpoint.unix(path: socketPath)
-        let connection = NWConnection(to: endpoint, using: NWParameters.tcp)
+        let socketPath = self.socketPath
+        let queue = self.queue
 
         return try await withCheckedThrowingContinuation { continuation in
-            let session = HelperUDSRequestSession(
-                connection: connection,
-                queue: queue,
-                payload: payload,
-                timeout: timeout,
-                continuation: continuation
+            queue.async {
+                do {
+                    let responseData = try Self.performPOSIXUDSExchange(
+                        socketPath: socketPath,
+                        payload: payload,
+                        timeout: timeout
+                    )
+                    continuation.resume(returning: responseData)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Performs a single newline-delimited request/response over a local `AF_UNIX` stream socket.
+    /// Uses direct POSIX sockets rather than `NWConnection(..., using: .tcp)` so local IPC never
+    /// fails with `ENETDOWN` ("Network is down") when macOS has no active network route (e.g.
+    /// right after reboot before Wi-Fi associates or on headless CI runners).
+    private nonisolated static func performPOSIXUDSExchange(
+        socketPath: String,
+        payload: Data,
+        timeout: TimeInterval
+    ) throws -> Data {
+        let pathBytes = Array(socketPath.utf8CString)
+        let maxLen = MemoryLayout.size(ofValue: sockaddr_un().sun_path)
+        guard pathBytes.count <= maxLen else {
+            throw HelperTransportFailure.permanent(
+                .connectionFailed("Unix socket path exceeds macOS 104-byte limit: \(socketPath)")
             )
-            session.start()
+        }
+
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            let err = errno
+            throw HelperTransportFailure.permanent(
+                .connectionFailed("socket() failed: \(String(cString: strerror(err)))")
+            )
+        }
+        defer { Darwin.close(fd) }
+
+        var noSigPipe: Int32 = 1
+        _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+
+        let clampedTimeout = max(0.1, timeout)
+        let wholeSeconds = Int(clampedTimeout)
+        let microseconds = __darwin_suseconds_t((clampedTimeout - Double(wholeSeconds)) * 1_000_000)
+        var tv = timeval(tv_sec: wholeSeconds, tv_usec: microseconds)
+        _ = withUnsafePointer(to: &tv) { ptr in
+            Darwin.setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+        _ = withUnsafePointer(to: &tv) { ptr in
+            Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+            for (idx, byte) in pathBytes.enumerated() {
+                buf[idx] = UInt8(bitPattern: byte)
+            }
+        }
+
+        let addrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let connectResult = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+                Darwin.connect(fd, saPtr, addrLen)
+            }
+        }
+        guard connectResult == 0 else {
+            let err = errno
+            let message = "connect(\(socketPath)) failed: \(String(cString: strerror(err)))"
+            if Self.isTransientConnectErrno(err) {
+                throw HelperTransportFailure.transientBeforeSend(message)
+            }
+            throw HelperTransportFailure.permanent(.connectionFailed(message))
+        }
+
+        try payload.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return }
+            var totalSent = 0
+            while totalSent < payload.count {
+                let n = Darwin.write(fd, base.advanced(by: totalSent), payload.count - totalSent)
+                if n < 0 {
+                    let err = errno
+                    if err == EINTR { continue }
+                    let message = "write() failed: \(String(cString: strerror(err)))"
+                    if totalSent == 0 && (err == EPIPE || err == ECONNRESET) {
+                        throw HelperTransportFailure.transientBeforeSend(message)
+                    }
+                    throw HelperTransportFailure.permanent(.connectionFailed(message))
+                }
+                if n == 0 {
+                    throw HelperTransportFailure.permanent(.connectionFailed("write() returned 0 bytes."))
+                }
+                totalSent += n
+            }
+        }
+
+        let deadline = Date().addingTimeInterval(clampedTimeout)
+        var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while buffer.count < 65536 {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 {
+                throw HelperTransportFailure.permanent(.connectionFailed("Timed out waiting for Helper response."))
+            }
+
+            let n = Darwin.read(fd, &chunk, chunk.count)
+            if n > 0 {
+                buffer.append(contentsOf: chunk[0..<n])
+                if let newlineIndex = buffer.firstIndex(of: 0x0A) {
+                    return Data(buffer.prefix(upTo: newlineIndex))
+                }
+            } else if n == 0 {
+                if !buffer.isEmpty {
+                    return buffer
+                }
+                throw HelperTransportFailure.permanent(
+                    .connectionFailed("Helper closed connection without a response.")
+                )
+            } else {
+                let err = errno
+                if err == EINTR { continue }
+                if err == EAGAIN || err == EWOULDBLOCK {
+                    throw HelperTransportFailure.permanent(
+                        .connectionFailed("Timed out waiting for Helper response.")
+                    )
+                }
+                throw HelperTransportFailure.permanent(
+                    .connectionFailed("read() failed: \(String(cString: strerror(err)))")
+                )
+            }
+        }
+
+        return buffer
+    }
+
+    private nonisolated static func isTransientConnectErrno(_ err: Int32) -> Bool {
+        switch err {
+        case ENOENT, ECONNREFUSED, EACCES, EAGAIN, EWOULDBLOCK, EINTR, ETIMEDOUT:
+            return true
+        default:
+            return false
         }
     }
 
@@ -281,120 +423,4 @@ public actor PrivilegedHelperClient {
 private enum HelperTransportFailure: Error {
     case transientBeforeSend(String)
     case permanent(PrivilegedHelperError)
-}
-
-private final class HelperUDSRequestSession: @unchecked Sendable {
-    private let lock = NSLock()
-    private let connection: NWConnection
-    private let queue: DispatchQueue
-    private let payload: Data
-    private let timeout: TimeInterval
-    private var continuation: CheckedContinuation<Data, Error>?
-    private var timer: DispatchSourceTimer?
-    private var hasSentPayload = false
-
-    init(
-        connection: NWConnection,
-        queue: DispatchQueue,
-        payload: Data,
-        timeout: TimeInterval,
-        continuation: CheckedContinuation<Data, Error>
-    ) {
-        self.connection = connection
-        self.queue = queue
-        self.payload = payload
-        self.timeout = timeout
-        self.continuation = continuation
-    }
-
-    func start() {
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + timeout)
-        timer.setEventHandler {
-            let reason = "Timed out waiting for Helper response."
-            if self.hasSentPayload {
-                self.finish(.failure(HelperTransportFailure.permanent(.connectionFailed(reason))))
-            } else {
-                self.finish(.failure(HelperTransportFailure.transientBeforeSend(reason)))
-            }
-        }
-        self.timer = timer
-        timer.resume()
-
-        connection.stateUpdateHandler = { connState in
-            switch connState {
-            case .ready:
-                self.connection.send(content: self.payload, completion: .contentProcessed { sendError in
-                    if let sendError {
-                        self.finish(.failure(HelperTransportFailure.transientBeforeSend(sendError.localizedDescription)))
-                        return
-                    }
-                    self.hasSentPayload = true
-                    self.readLoop(buffer: Data())
-                })
-            case .failed(let error):
-                if self.hasSentPayload {
-                    self.finish(.failure(HelperTransportFailure.permanent(.connectionFailed(error.localizedDescription))))
-                } else {
-                    self.finish(.failure(HelperTransportFailure.transientBeforeSend(error.localizedDescription)))
-                }
-            case .waiting(let error):
-                // Transient post-reboot socket race (ENOENT / EACCES / ECONNREFUSED); fail cleanly
-                // so the caller can back off and retry with a fresh NWConnection.
-                if self.hasSentPayload {
-                    self.finish(.failure(HelperTransportFailure.permanent(.connectionFailed(error.localizedDescription))))
-                } else {
-                    self.finish(.failure(HelperTransportFailure.transientBeforeSend(error.localizedDescription)))
-                }
-            default:
-                break
-            }
-        }
-
-        connection.start(queue: queue)
-    }
-
-    private func readLoop(buffer: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
-            if let error {
-                self.finish(.failure(HelperTransportFailure.permanent(.connectionFailed(error.localizedDescription))))
-                return
-            }
-
-            var nextBuffer = buffer
-            if let data, !data.isEmpty {
-                nextBuffer.append(data)
-            }
-
-            if let newlineIndex = nextBuffer.firstIndex(of: 0x0A) {
-                self.finish(.success(Data(nextBuffer.prefix(upTo: newlineIndex))))
-                return
-            }
-
-            if isComplete {
-                if !nextBuffer.isEmpty {
-                    self.finish(.success(nextBuffer))
-                } else {
-                    self.finish(.failure(HelperTransportFailure.permanent(.connectionFailed("Helper closed connection without a response."))))
-                }
-                return
-            }
-
-            self.readLoop(buffer: nextBuffer)
-        }
-    }
-
-    private func finish(_ result: Result<Data, Error>) {
-        lock.lock()
-        let cont = continuation
-        continuation = nil
-        let activeTimer = timer
-        timer = nil
-        lock.unlock()
-
-        activeTimer?.cancel()
-        connection.stateUpdateHandler = nil
-        connection.cancel()
-        cont?.resume(with: result)
-    }
 }
