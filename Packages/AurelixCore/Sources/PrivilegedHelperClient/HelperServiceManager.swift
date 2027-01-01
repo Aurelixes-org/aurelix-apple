@@ -81,9 +81,16 @@ public struct HelperServiceManager: Sendable {
             }
             return .enabled
         } catch {
-            // Daemon plist is installed; transient socket unavailability after reboot keeps state
-            // as `.enabled` unless the installed binary is already known to be outdated.
-            return installedBinaryMatchesBundled() == false ? .needsUpdate : .enabled
+            // Daemon plist is installed; if launchd does not currently have the job loaded
+            // (e.g. an interrupted previous install), surface `.needsUpdate` so clicking Connect
+            // triggers one-click in-place recovery instead of failing with socket-not-found.
+            if installedBinaryMatchesBundled() == false {
+                return .needsUpdate
+            }
+            if !Self.isLaunchDaemonLoaded(label: HelperConstants.helperBundleIdentifier) {
+                return .needsUpdate
+            }
+            return .enabled
         }
     }
 
@@ -132,15 +139,24 @@ public struct HelperServiceManager: Sendable {
 
         let shellCommand = [
             "mkdir -p /Library/PrivilegedHelperTools /Library/LaunchDaemons",
-            "launchctl bootout system/\(label) 2>/dev/null || true",
+            "old_pid=$(launchctl print system/\(label) 2>/dev/null | awk '/^[[:space:]]*pid = / { print $3; exit }')",
+            "{ launchctl bootout system/\(label) 2>/dev/null || true; }",
+            // Wait until launchd finishes removing the old service (avoiding bootstrap error 37).
+            // Legacy helpers before v1.1.1 dropped their SIGTERM source and stall for launchd's 5s
+            // exit timeout, so after a 0.8s graceful window send SIGKILL to the exact old PID.
+            "{ i=0; while launchctl print system/\(label) >/dev/null 2>&1 && [ $i -lt 40 ]; do if [ $i -eq 4 ] && [ -n \"$old_pid\" ]; then kill -9 \"$old_pid\" 2>/dev/null || true; fi; sleep 0.2; i=$((i+1)); done; }",
             "rm -f \(helperSock) \(mihomoSock)",
             "cp -f \(srcBin) \(dstBin)",
-            "chown root:wheel \(dstBin) && chmod 755 \(dstBin)",
+            "chown root:wheel \(dstBin)",
+            "chmod 755 \(dstBin)",
             "cp -f \(srcPlist) \(dstPlist)",
-            "chown root:wheel \(dstPlist) && chmod 644 \(dstPlist)",
-            "launchctl bootstrap system \(dstPlist)",
-            "launchctl enable system/\(label) 2>/dev/null || true",
-            "launchctl kickstart -k system/\(label) 2>/dev/null || true",
+            "chown root:wheel \(dstPlist)",
+            "chmod 644 \(dstPlist)",
+            "{ launchctl enable system/\(label) 2>/dev/null || true; }",
+            "{ j=0; until launchctl bootstrap system \(dstPlist); do j=$((j+1)); [ $j -ge 10 ] && exit 1; sleep 0.3; done; }",
+            // Start without `-k` so we never SIGTERM the freshly bootstrapped daemon and trigger
+            // launchd's restart throttle.
+            "{ launchctl kickstart system/\(label) 2>/dev/null || true; }",
         ].joined(separator: " && ")
 
         try await Self.runElevatedShellScript(shellCommand)
@@ -170,7 +186,9 @@ public struct HelperServiceManager: Sendable {
         let mihomoSock = Self.shellSingleQuoted(AppPaths.default.privilegedSocketPath)
 
         let shellCommand = [
-            "launchctl bootout system/\(label) 2>/dev/null || true",
+            "old_pid=$(launchctl print system/\(label) 2>/dev/null | awk '/^[[:space:]]*pid = / { print $3; exit }')",
+            "{ launchctl bootout system/\(label) 2>/dev/null || true; }",
+            "{ i=0; while launchctl print system/\(label) >/dev/null 2>&1 && [ $i -lt 25 ]; do if [ $i -eq 4 ] && [ -n \"$old_pid\" ]; then kill -9 \"$old_pid\" 2>/dev/null || true; fi; sleep 0.2; i=$((i+1)); done; }",
             "rm -f \(dstPlist) \(dstBin) \(helperSock) \(mihomoSock)",
         ].joined(separator: " && ")
 
@@ -203,6 +221,22 @@ public struct HelperServiceManager: Sendable {
         return SHA256.hash(data: data)
     }
 
+    private static func isLaunchDaemonLoaded(label: String) -> Bool {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        proc.arguments = ["print", "system/\(label)"]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0
+        } catch {
+            // If launchctl cannot be invoked for any reason, avoid falsely marking unloaded.
+            return true
+        }
+    }
+
     private static func launchDaemonPlistXML() -> String {
         """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -219,6 +253,8 @@ public struct HelperServiceManager: Sendable {
             <true/>
             <key>KeepAlive</key>
             <true/>
+            <key>ThrottleInterval</key>
+            <integer>1</integer>
             <key>StandardOutPath</key>
             <string>/var/log/aurelix-helper.log</string>
             <key>StandardErrorPath</key>

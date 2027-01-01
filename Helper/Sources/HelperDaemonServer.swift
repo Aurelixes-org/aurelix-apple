@@ -11,10 +11,14 @@ final class HelperDaemonServer {
     private let decoder = JSONDecoder()
 
     private var serverFD: Int32 = -1
+    private var boundSocketInode: ino_t?
     private var runningProcess: Process?
     private var activeMihomoSocketPath: String?
     private var activeClientPID: pid_t?
     private var clientExitMonitor: DispatchSourceProcess?
+    /// Retains SIGTERM/SIGINT dispatch sources for the entire daemon lifetime so ARC never
+    /// deallocates them and leaves `SIGTERM` permanently ignored (`SIG_IGN`).
+    private var signalSources: [DispatchSourceSignal] = []
     private let stateLock = NSLock()
     /// Serializes mutating lifecycle operations (`startMihomo` / `stopMihomo` / client-exit teardown)
     /// while leaving lightweight `ping` / `status` queries non-blocking.
@@ -77,6 +81,13 @@ final class HelperDaemonServer {
         // Allow non-root Aurelix app to connect; every connection is authenticated
         // via `SecCodeCheckValidity` before any command is accepted.
         chmod(socketPath, 0o666)
+
+        var st = stat()
+        if lstat(socketPath, &st) == 0 {
+            stateLock.lock()
+            boundSocketInode = st.st_ino
+            stateLock.unlock()
+        }
 
         while true {
             let clientFD = accept(fd, nil, nil)
@@ -487,17 +498,36 @@ final class HelperDaemonServer {
     }
 
     private func installSignalHandlers() {
+        signalSources.forEach { $0.cancel() }
+        signalSources.removeAll()
+
         for sig in [SIGTERM, SIGINT] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .global(qos: .userInitiated))
             source.setEventHandler { [weak self] in
-                self?.stopMihomoInternal()
-                if let path = self?.socketPath {
-                    unlink(path)
-                }
+                guard let self else { exit(0) }
+                self.operationLock.lock()
+                self.stopMihomoInternal()
+                self.operationLock.unlock()
+                self.unlinkOwnedSocketIfUnchanged()
                 exit(0)
             }
             source.resume()
+            signalSources.append(source)
+        }
+    }
+
+    /// Removes `socketPath` only if it still points to the inode created by this process,
+    /// preventing an exiting older helper from unlinking a newly spawned helper's socket.
+    private func unlinkOwnedSocketIfUnchanged() {
+        stateLock.lock()
+        let expectedInode = boundSocketInode
+        stateLock.unlock()
+
+        guard let expectedInode else { return }
+        var st = stat()
+        if lstat(socketPath, &st) == 0, st.st_ino == expectedInode {
+            unlink(socketPath)
         }
     }
 }

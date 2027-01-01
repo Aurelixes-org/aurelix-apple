@@ -6,7 +6,7 @@ public enum HelperConstants {
     public static let appBundleIdentifier = "link.aurelixes.macos"
     /// Monotonically incremented whenever Helper IPC schema or daemon behavior requires an in-place upgrade.
     public static let protocolVersion: Int = 2
-    public static let helperVersion = "1.1.0"
+    public static let helperVersion = "1.1.1"
 }
 
 public enum HelperDaemonInstallState: String, Codable, Sendable, Equatable {
