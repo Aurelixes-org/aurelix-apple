@@ -93,8 +93,8 @@ public actor MihomoClient {
 
     public func testProxyDelay(
         name: String,
-        url: String = "https://www.gstatic.com/generate_204",
-        timeoutMs: Int = 5000
+        url: String = AppDefaults.Network.connectivityCheckURL,
+        timeoutMs: Int = AppDefaults.Timing.proxyDelayTimeoutMs
     ) async throws -> Int {
         let encodedName = Self.encodePathSegment(name)
         let encodedURL = Self.encodeQueryValue(url)
@@ -110,8 +110,8 @@ public actor MihomoClient {
 
     public func testGroupDelay(
         group: String,
-        url: String = "https://www.gstatic.com/generate_204",
-        timeoutMs: Int = 5000
+        url: String = AppDefaults.Network.connectivityCheckURL,
+        timeoutMs: Int = AppDefaults.Timing.proxyDelayTimeoutMs
     ) async throws -> [String: Int] {
         let encodedGroup = Self.encodePathSegment(group)
         let encodedURL = Self.encodeQueryValue(url)
@@ -143,7 +143,7 @@ public actor MihomoClient {
         decodeStream(path: "/connections", as: MihomoConnectionsSnapshot.self)
     }
 
-    public nonisolated func streamLogs(level: String = "info") -> AsyncThrowingStream<MihomoLogEntry, Error> {
+    public nonisolated func streamLogs(level: String = AppDefaults.Network.defaultLogLevel) -> AsyncThrowingStream<MihomoLogEntry, Error> {
         let encodedLevel = Self.encodeQueryValue(level)
         return decodeStream(path: "/logs?level=\(encodedLevel)", as: MihomoLogEntry.self)
     }
@@ -178,7 +178,7 @@ public actor MihomoClient {
         method: String,
         path: String,
         body: Data? = nil,
-        timeout: TimeInterval = 15
+        timeout: TimeInterval = AppDefaults.Timing.mihomoUDSRequestTimeoutSeconds
     ) async throws -> UDSHTTPResponse {
         let response = try await http.send(
             method: method,

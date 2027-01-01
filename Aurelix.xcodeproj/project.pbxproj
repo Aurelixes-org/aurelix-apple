@@ -69,6 +69,7 @@
 		A20000040000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000050000000000000001 /* Aurelix.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Aurelix.entitlements; sourceTree = "<group>"; };
 		A20000060000000000000001 /* Aurelix.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Aurelix.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000150000000000000001 /* Endpoints.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Endpoints.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -111,10 +112,19 @@
 			isa = PBXGroup;
 			children = (
 				A40000020000000000000001 /* App */,
+				A400000B0000000000000001 /* Config */,
 				B40000010000000000000001 /* Helper */,
 				C40000010000000000000001 /* Watchdog */,
 				A40000050000000000000001 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		A400000B0000000000000001 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				A20000150000000000000001 /* Endpoints.xcconfig */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		};
 		A40000020000000000000001 /* App */ = {
@@ -532,9 +542,9 @@
 		};
 		A90000030000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A20000150000000000000001 /* Endpoints.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				AURELIX_API_BASE_URL = "https://aurelixes.link";
 				CODE_SIGN_ENTITLEMENTS = App/Support/Aurelix.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				COMBINE_HIDPI_IMAGES = YES;
@@ -555,10 +565,10 @@
 		};
 		A90000040000000000000001 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A20000150000000000000001 /* Endpoints.xcconfig */;
 			buildSettings = {
 				ARCHS = "arm64 x86_64";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				AURELIX_API_BASE_URL = "https://aurelixes.link";
 				CODE_SIGN_ENTITLEMENTS = App/Support/Aurelix.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				COMBINE_HIDPI_IMAGES = YES;

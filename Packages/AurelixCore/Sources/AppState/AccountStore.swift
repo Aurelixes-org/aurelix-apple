@@ -53,8 +53,8 @@ public final class AccountStore: ObservableObject {
     private var errorDismissTask: Task<Void, Never>?
     public private(set) var lastAccountRefreshAt: Date?
 
-    /// Automatic subscription refresh interval (1 hour).
-    public static let autoSyncIntervalSeconds: TimeInterval = 3600
+    /// Automatic subscription refresh interval.
+    public static let autoSyncIntervalSeconds: TimeInterval = AppDefaults.Timing.subscriptionAutoSyncIntervalSeconds
 
     public init(
         paths: AppPaths = .default,

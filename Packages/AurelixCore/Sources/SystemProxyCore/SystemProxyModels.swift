@@ -1,3 +1,4 @@
+import AurelixShared
 import Foundation
 
 public struct ProxyEndpointConfig: Codable, Sendable, Equatable {
@@ -90,17 +91,9 @@ public struct TunDNSSnapshot: Codable, Sendable, Equatable {
 public enum SystemProxyDefaults {
     /// Non-LAN Fake-IP gateway DNS address routed into `utun` so macOS `mDNSResponder`
     /// never bypasses Mihomo's `dns-hijack: any:53` via local router LAN/IPv6 DNS.
-    public static let tunDNSServers: [String] = ["198.18.0.2"]
+    public static let tunDNSServers: [String] = AppDefaults.Network.tunDNSServers
 
-    public static let bypassDomains: [String] = [
-        "localhost",
-        "127.0.0.1",
-        "::1",
-        "10.0.0.0/8",
-        "172.16.0.0/12",
-        "192.168.0.0/16",
-        "169.254.0.0/16",
-        "*.local",
-        "aurelixes.link",
-    ]
+    public static var bypassDomains: [String] {
+        AppDefaults.Network.defaultBypassDomains()
+    }
 }

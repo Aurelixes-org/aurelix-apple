@@ -13,9 +13,9 @@ public final class AppStore: ObservableObject {
     @Published public private(set) var systemProxyEnabled = false
     @Published public private(set) var tunModeEnabled = false
     @Published public private(set) var helperInstallState: HelperDaemonInstallState = .notRegistered
-    @Published public private(set) var mixedPort: Int = 7890
+    @Published public private(set) var mixedPort: Int = AppDefaults.Network.defaultMixedPort
     @Published public private(set) var allowLan = false
-    @Published public private(set) var logLevel: String = "info"
+    @Published public private(set) var logLevel: String = AppDefaults.Network.defaultLogLevel
     @Published public private(set) var launchAtLoginEnabled = false
     @Published public private(set) var activeProfileName: String = "Bootstrap (No profile imported)"
     @Published public private(set) var lastErrorNotice: AppNotice? {
@@ -103,10 +103,10 @@ public final class AppStore: ObservableObject {
     private var connectionGuardTask: Task<Void, Never>?
     private var backgroundBindTask: Task<Void, Never>?
 
-    /// Active-connection heartbeat interval (30 seconds) to detect remote device unbind / plan expiration.
-    private static let connectionGuardIntervalSeconds: UInt64 = 30
-    /// Minimum interval between foreground-activation refreshes (15 seconds).
-    private static let foregroundSyncMinIntervalSeconds: TimeInterval = 15
+    /// Active-connection heartbeat interval to detect remote device unbind / plan expiration.
+    private static let connectionGuardIntervalSeconds: UInt64 = AppDefaults.Timing.connectionGuardIntervalSeconds
+    /// Minimum interval between foreground-activation refreshes.
+    private static let foregroundSyncMinIntervalSeconds: TimeInterval = AppDefaults.Timing.foregroundSyncMinIntervalSeconds
 
     private var isRunningPrivilegedKernel: Bool {
         if case .running(let mode, _) = lifecycleState {
@@ -260,7 +260,7 @@ public final class AppStore: ObservableObject {
                 mihomoSocketPath: paths.privilegedSocketPath
             )
 
-            let version = try await waitForKernelReady(client: privilegedMihomoClient, timeout: 6.0)
+            let version = try await waitForKernelReady(client: privilegedMihomoClient, timeout: AppDefaults.Timing.kernelReadinessTimeoutSeconds)
             tunModeEnabled = enableTun
             lifecycleState = .running(mode: .privileged, version: version.version)
             logStore.append(
@@ -337,7 +337,7 @@ public final class AppStore: ObservableObject {
                     await startKernel()
                     guard lifecycleState.isRunning else { return }
                 }
-                try await systemProxyManager.enable(host: "127.0.0.1", port: mixedPort)
+                try await systemProxyManager.enable(host: AppDefaults.Network.loopbackHost, port: mixedPort)
                 systemProxyEnabled = true
                 if persistPreference {
                     preferredSystemProxyEnabled = true
@@ -419,7 +419,7 @@ public final class AppStore: ObservableObject {
                     try await client.reloadConfig(path: paths.runtimeConfigFile.path, force: true)
                     // Mihomo unlinks and re-binds external-controller-unix during PUT /configs?force=true,
                     // so poll briefly until the control socket is accepting connections again.
-                    let version = try await waitForKernelReady(client: client, timeout: 4.0)
+                    let version = try await waitForKernelReady(client: client, timeout: AppDefaults.Timing.kernelReconnectTimeoutSeconds)
                     lifecycleState = .running(mode: execMode, version: version.version)
                     trafficStore.startStreaming(using: client)
                     logStore.startStreaming(using: client, level: logLevel)
@@ -427,7 +427,7 @@ public final class AppStore: ObservableObject {
                     logStore.append(level: "info", message: "Hot-reloaded profile '\(profile.name)'.")
                 } catch {
                     // Never leave lifecycleState stuck in .reloading.
-                    if let version = try? await waitForKernelReady(client: client, timeout: 1.5) {
+                    if let version = try? await waitForKernelReady(client: client, timeout: AppDefaults.Timing.kernelQuickProbeTimeoutSeconds) {
                         lifecycleState = .running(mode: execMode, version: version.version)
                     } else {
                         lifecycleState = .stopped
@@ -632,7 +632,7 @@ public final class AppStore: ObservableObject {
             lifecycleState = .reloading
             do {
                 try await client.reloadConfig(path: paths.runtimeConfigFile.path, force: true)
-                let version = try await waitForKernelReady(client: client, timeout: 4.0)
+                let version = try await waitForKernelReady(client: client, timeout: AppDefaults.Timing.kernelReconnectTimeoutSeconds)
                 lifecycleState = .running(mode: execMode, version: version.version)
                 trafficStore.startStreaming(using: client)
                 logStore.startStreaming(using: client, level: logLevel)
@@ -642,7 +642,7 @@ public final class AppStore: ObservableObject {
                 await proxyStore.syncAfterKernelStart(using: client)
                 logStore.append(level: "info", message: logMessage)
             } catch {
-                if let version = try? await waitForKernelReady(client: client, timeout: 1.5) {
+                if let version = try? await waitForKernelReady(client: client, timeout: AppDefaults.Timing.kernelQuickProbeTimeoutSeconds) {
                     lifecycleState = .running(mode: execMode, version: version.version)
                     if wasStreamingConnections {
                         connectionStore.startStreaming(using: client)
@@ -827,7 +827,7 @@ public final class AppStore: ObservableObject {
         } catch {
             // Fallback to in-place config reload inside the same privileged Mihomo process.
             try await privilegedMihomoClient.reloadConfig(path: paths.runtimeConfigFile.path, force: true)
-            let version = try await waitForKernelReady(client: privilegedMihomoClient, timeout: 4.0)
+            let version = try await waitForKernelReady(client: privilegedMihomoClient, timeout: AppDefaults.Timing.kernelReconnectTimeoutSeconds)
             lifecycleState = .running(mode: .privileged, version: version.version)
             trafficStore.startStreaming(using: privilegedMihomoClient)
             logStore.startStreaming(using: privilegedMihomoClient, level: logLevel)
@@ -1152,7 +1152,7 @@ public final class AppStore: ObservableObject {
     }
 
     public func setMixedPort(_ port: Int) async {
-        guard (1024...65535).contains(port) else {
+        guard AppDefaults.Network.validPortRange.contains(port) else {
             lastErrorNotice = .invalidPortRange
             return
         }
@@ -1161,7 +1161,7 @@ public final class AppStore: ObservableObject {
         do {
             try await activeMihomoClient.patchConfigs(MihomoConfigPatch(mixedPort: port))
             if systemProxyEnabled {
-                try await systemProxyManager.enable(host: "127.0.0.1", port: port)
+                try await systemProxyManager.enable(host: AppDefaults.Network.loopbackHost, port: port)
             }
             logStore.append(level: "info", message: "Updated mixed port to \(port).")
         } catch {
@@ -1228,13 +1228,16 @@ public final class AppStore: ObservableObject {
         try runtimeYAML.write(to: paths.runtimeConfigFile, atomically: true, encoding: .utf8)
     }
 
-    private func waitForKernelReady(client: MihomoClient, timeout: TimeInterval = 6.0) async throws -> MihomoVersion {
+    private func waitForKernelReady(
+        client: MihomoClient,
+        timeout: TimeInterval = AppDefaults.Timing.kernelReadinessTimeoutSeconds
+    ) async throws -> MihomoVersion {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if let version = try? await client.getVersion() {
                 return version
             }
-            try await Task.sleep(nanoseconds: 20_000_000)
+            try await Task.sleep(nanoseconds: AppDefaults.Timing.kernelPollIntervalNanoseconds)
         }
         throw AurelixError.kernelNotReady
     }

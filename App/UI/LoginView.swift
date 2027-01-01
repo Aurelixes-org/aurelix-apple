@@ -1,6 +1,7 @@
 import AppKit
 import AppState
 import AurelixService
+import AurelixShared
 import SwiftUI
 
 /// Standalone authentication gate aligned with Aurelix Web (`UserAuthenticationPage.vue` + `AuthHorizonBackground.vue`).
@@ -261,21 +262,9 @@ struct LoginView: View {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
     }
 
-    /// Resolves the official registration URL from `AURELIX_REGISTER_URL` (env / Info.plist),
-    /// defaulting to the Aurelix portal registration page.
+    /// Resolves the official registration URL from the centralized `AppEndpoints` SSOT.
     private var registrationURL: URL {
-        if let env = ProcessInfo.processInfo.environment["AURELIX_REGISTER_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !env.isEmpty,
-           let url = URL(string: env) {
-            return url
-        }
-        if let plist = Bundle.main.object(forInfoDictionaryKey: "AURELIX_REGISTER_URL") as? String {
-            let trimmed = plist.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty, let url = URL(string: trimmed) {
-                return url
-            }
-        }
-        return URL(string: "https://portal.aurelixes.com/register")!
+        AppEndpoints.registerURL()
     }
 
     private func openRegistrationPage() {

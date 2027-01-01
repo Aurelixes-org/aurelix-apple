@@ -40,13 +40,17 @@
 		</dict>
 	</array>
 	<key>AURELIX_API_BASE_URL</key>
-	<string>https://portal.aurelixes.com</string>
+	<string>$(AURELIX_API_BASE_URL)</string>
+	<key>AURELIX_PORTAL_BASE_URL</key>
+	<string>$(AURELIX_PORTAL_BASE_URL)</string>
 	<key>AURELIX_REGISTER_URL</key>
-	<string>https://portal.aurelixes.com/register</string>
+	<string>$(AURELIX_REGISTER_URL)</string>
 	<key>AURELIX_PRICING_URL</key>
-	<string>https://portal.aurelixes.com/pricing</string>
+	<string>$(AURELIX_PRICING_URL)</string>
+	<key>AURELIX_EXTRA_BYPASS_DOMAINS</key>
+	<string>$(AURELIX_EXTRA_BYPASS_DOMAINS)</string>
 	<key>SUFeedURL</key>
-	<string>https://releases.aurelixes.com/macos/appcast.xml</string>
+	<string>$(AURELIX_UPDATE_FEED_URL)</string>
 	<key>SUPublicEDKey</key>
 	<string>VYaJWCsa6jOb/HbzrbGa3pfODKCqJw5fN57UG6vuB28=</string>
 	<key>SUEnableAutomaticChecks</key>

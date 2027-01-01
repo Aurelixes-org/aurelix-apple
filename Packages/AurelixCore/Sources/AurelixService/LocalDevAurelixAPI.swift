@@ -1,3 +1,4 @@
+import AurelixShared
 import Foundation
 import MihomoCore
 
@@ -348,18 +349,18 @@ public actor LocalDevAurelixAPI: AurelixAPIProtocol {
 
     static func defaultLocalDevYAML() -> String {
         """
-        mixed-port: 7890
+        mixed-port: \(AppDefaults.Network.defaultMixedPort)
         allow-lan: false
         mode: rule
-        log-level: info
+        log-level: \(AppDefaults.Network.defaultLogLevel)
         proxies: []
         proxy-groups:
-          - name: PROXY
+          - name: \(AppDefaults.ProtocolConstants.defaultProxyGroupName)
             type: select
             proxies:
-              - DIRECT
+              - \(AppDefaults.ProtocolConstants.directAction)
         rules:
-          - MATCH,PROXY
+          - MATCH,\(AppDefaults.ProtocolConstants.defaultProxyGroupName)
         """
     }
 
@@ -377,13 +378,13 @@ public actor LocalDevAurelixAPI: AurelixAPIProtocol {
 
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 25
-        request.setValue("clash-verge/v2.0.0 Aurelix-macOS/\(clientVersion)", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = AppDefaults.Timing.directSubscriptionTimeoutSeconds
+        request.setValue("clash-verge/v2.0.0 \(AppDefaults.ProtocolConstants.userAgentPrefix)/\(clientVersion)", forHTTPHeaderField: "User-Agent")
         request.setValue("text/yaml, text/plain;q=0.9, */*;q=0.8", forHTTPHeaderField: "Accept")
 
         if includeContractHeaders {
-            request.setValue(clientVersion, forHTTPHeaderField: "X-Client-Version")
-            request.setValue(AurelixContractConstants.contractVersion, forHTTPHeaderField: "X-Contract-Version")
+            request.setValue(clientVersion, forHTTPHeaderField: AppDefaults.ProtocolConstants.clientVersionHeader)
+            request.setValue(AurelixContractConstants.contractVersion, forHTTPHeaderField: AppDefaults.ProtocolConstants.contractVersionHeader)
         }
         if let accessToken {
             request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")

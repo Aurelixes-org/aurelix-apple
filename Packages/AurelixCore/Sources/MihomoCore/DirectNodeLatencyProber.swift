@@ -1,3 +1,4 @@
+import AurelixShared
 import Darwin
 import Foundation
 import SystemConfiguration
@@ -266,7 +267,7 @@ public enum DirectNodeLatencyProber {
     static func resolveRealIP(
         for host: String,
         physicalIfIndex: UInt32?,
-        timeoutMs: Int = 1500
+        timeoutMs: Int = AppDefaults.Timing.directDNSProbeTimeoutMs
     ) async -> String? {
         let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -277,23 +278,16 @@ public enum DirectNodeLatencyProber {
         return await withCheckedContinuation { continuation in
             probeQueue.async {
                 // 1. Prefer direct physical-NIC UDP DNS query so TUN Fake-IP (198.18.x.x) can never poison resolution
-                if let ip = queryDirectDNSARecord(
-                    domain: trimmed,
-                    dnsServer: "223.5.5.5",
-                    boundInterfaceIndex: physicalIfIndex,
-                    timeoutMs: timeoutMs
-                ) {
-                    continuation.resume(returning: ip)
-                    return
-                }
-                if let ip = queryDirectDNSARecord(
-                    domain: trimmed,
-                    dnsServer: "119.29.29.29",
-                    boundInterfaceIndex: physicalIfIndex,
-                    timeoutMs: timeoutMs
-                ) {
-                    continuation.resume(returning: ip)
-                    return
+                for dnsServer in AppDefaults.Network.defaultUpstreamDNSServers {
+                    if let ip = queryDirectDNSARecord(
+                        domain: trimmed,
+                        dnsServer: dnsServer,
+                        boundInterfaceIndex: physicalIfIndex,
+                        timeoutMs: timeoutMs
+                    ) {
+                        continuation.resume(returning: ip)
+                        return
+                    }
                 }
                 // 2. Fallback to system resolver (filtering out 198.18.0.0/15 Fake-IP)
                 continuation.resume(returning: resolveViaSystemDNS(host: trimmed))
@@ -395,7 +389,7 @@ public enum DirectNodeLatencyProber {
     }
 
     private static func isFakeIP(_ ipv4: String) -> Bool {
-        ipv4.hasPrefix("198.18.") || ipv4.hasPrefix("198.19.")
+        AppDefaults.Network.isFakeIPv4(ipv4)
     }
 
     private static func decodeCString(_ buffer: [UInt8]) -> String {

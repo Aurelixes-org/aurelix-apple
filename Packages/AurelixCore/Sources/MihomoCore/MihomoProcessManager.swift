@@ -59,7 +59,10 @@ public actor MihomoProcessManager {
         process?.isRunning ?? false
     }
 
-    public func start(runtimeConfigPath: URL? = nil, readinessTimeout: TimeInterval = 6.0) async throws -> MihomoVersion {
+    public func start(
+        runtimeConfigPath: URL? = nil,
+        readinessTimeout: TimeInterval = AppDefaults.Timing.kernelReadinessTimeoutSeconds
+    ) async throws -> MihomoVersion {
         if let existing = process, existing.isRunning {
             let client = MihomoClient(socketPath: paths.userSocketPath)
             return try await client.getVersion()
@@ -153,9 +156,9 @@ public actor MihomoProcessManager {
 
         if proc.isRunning {
             proc.terminate() // SIGTERM
-            let deadline = Date().addingTimeInterval(2.0)
+            let deadline = Date().addingTimeInterval(AppDefaults.Timing.kernelGracefulStopTimeoutSeconds)
             while proc.isRunning && Date() < deadline {
-                try? await Task.sleep(nanoseconds: 50_000_000)
+                try? await Task.sleep(nanoseconds: AppDefaults.Timing.kernelExitPollIntervalNanoseconds)
             }
             if proc.isRunning {
                 kill(proc.processIdentifier, SIGKILL)
@@ -236,7 +239,7 @@ public actor MihomoProcessManager {
         while Date() < deadline {
             if !proc.isRunning {
                 // Allow a brief flush of any remaining pipe bytes before formatting the error.
-                try? await Task.sleep(nanoseconds: 50_000_000)
+                try? await Task.sleep(nanoseconds: AppDefaults.Timing.kernelExitPollIntervalNanoseconds)
                 let outputSummary = startupOutput.summary()
                 let suffix = outputSummary.isEmpty ? "" : " Output: \(outputSummary)"
                 throw AurelixError.kernelStartFailed(
@@ -249,7 +252,7 @@ public actor MihomoProcessManager {
                     return version
                 }
             }
-            try await Task.sleep(nanoseconds: 20_000_000)
+            try await Task.sleep(nanoseconds: AppDefaults.Timing.kernelPollIntervalNanoseconds)
         }
 
         if !proc.isRunning {

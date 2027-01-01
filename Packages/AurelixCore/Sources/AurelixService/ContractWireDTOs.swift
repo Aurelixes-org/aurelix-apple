@@ -1,47 +1,24 @@
+import AurelixShared
 import Foundation
 
 public enum AurelixContractConstants {
     /// Synced from `Contracts/manifest.json` (`@aurelix/contracts` packageVersion).
-    public static let contractVersion = "0.1.0"
-    public static let callbackScheme = "aurelix"
-    public static let oauthRedirectURI = "aurelix://auth/callback"
-    public static let subscriptionClientName = "aurelix-macos"
-    public static let apiBaseURLEnvKey = "AURELIX_API_BASE_URL"
-    public static let defaultAPIBaseURL = URL(string: "https://aurelixes.link")!
+    public static let contractVersion = AppDefaults.ProtocolConstants.contractVersion
+    public static let callbackScheme = AppDefaults.ProtocolConstants.callbackScheme
+    public static let oauthRedirectURI = AppDefaults.ProtocolConstants.oauthRedirectURI
+    public static let subscriptionClientName = AppDefaults.ProtocolConstants.subscriptionClientName
+    public static let apiBaseURLEnvKey = AppEndpoints.apiBaseURLKey
+    public static let defaultAPIBaseURL = AppEndpoints.defaultAPIBaseURL
 
     /// Resolves the fixed Control API base URL from:
     /// 1. Runtime environment variable `AURELIX_API_BASE_URL`
     /// 2. Build-time `Info.plist` key `AURELIX_API_BASE_URL`
-    /// 3. Fallback `defaultAPIBaseURL` (`https://aurelixes.link`)
+    /// 3. Fallback `AppEndpoints.defaultAPIBaseURL`
     public static func resolveAPIBaseURL(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         bundle: Bundle = .main
     ) -> URL {
-        if let envValue = environment[apiBaseURLEnvKey],
-           let url = normalizedHTTPURL(from: envValue) {
-            return url
-        }
-        if let plistValue = bundle.object(forInfoDictionaryKey: apiBaseURLEnvKey) as? String,
-           let url = normalizedHTTPURL(from: plistValue) {
-            return url
-        }
-        return defaultAPIBaseURL
-    }
-
-    private static func normalizedHTTPURL(from raw: String) -> URL? {
-        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        while trimmed.hasSuffix("/") {
-            trimmed.removeLast()
-        }
-        guard let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(),
-              (scheme == "http" || scheme == "https"),
-              let host = url.host,
-              !host.isEmpty else {
-            return nil
-        }
-        return url
+        AppEndpoints.apiBaseURL(environment: environment, bundle: bundle)
     }
 }
 

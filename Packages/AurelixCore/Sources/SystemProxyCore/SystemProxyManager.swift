@@ -45,7 +45,7 @@ public actor SystemProxyManager {
 
     /// Atomically persists the original system proxy snapshot BEFORE mutating any network service.
     public func enable(
-        host: String = "127.0.0.1",
+        host: String = AppDefaults.Network.loopbackHost,
         port: Int,
         extraBypassDomains: [String] = []
     ) async throws {

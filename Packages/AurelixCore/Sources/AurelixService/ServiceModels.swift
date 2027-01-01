@@ -1,3 +1,4 @@
+import AurelixShared
 import Foundation
 
 public enum AurelixServiceError: LocalizedError, Sendable, Equatable {
@@ -149,7 +150,10 @@ public struct AuthTokens: Codable, Sendable, Equatable {
         self.tokenType = tokenType
     }
 
-    public func isExpired(now: Date = Date(), leeway: TimeInterval = 60) -> Bool {
+    public func isExpired(
+        now: Date = Date(),
+        leeway: TimeInterval = AppDefaults.Timing.tokenExpiryLeewaySeconds
+    ) -> Bool {
         expiresAt.timeIntervalSince(now) <= leeway
     }
 }

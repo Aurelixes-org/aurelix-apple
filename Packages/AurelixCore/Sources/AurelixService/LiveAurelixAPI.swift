@@ -1,3 +1,4 @@
+import AurelixShared
 import Foundation
 
 /// Production Control API client aligned with `Contracts/client-schemas.json`
@@ -110,11 +111,11 @@ public struct LiveAurelixAPI: AurelixAPIProtocol, Sendable {
 
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 20
+        request.timeoutInterval = AppDefaults.Timing.apiHTTPTimeoutSeconds
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Aurelix-macOS/\(clientVersion)", forHTTPHeaderField: "User-Agent")
-        request.setValue(clientVersion, forHTTPHeaderField: "X-Client-Version")
-        request.setValue(contractVersion, forHTTPHeaderField: "X-Contract-Version")
+        request.setValue("\(AppDefaults.ProtocolConstants.userAgentPrefix)/\(clientVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue(clientVersion, forHTTPHeaderField: AppDefaults.ProtocolConstants.clientVersionHeader)
+        request.setValue(contractVersion, forHTTPHeaderField: AppDefaults.ProtocolConstants.contractVersionHeader)
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
 
         let (data, http) = try await transport.data(for: request)
@@ -160,11 +161,11 @@ public struct LiveAurelixAPI: AurelixAPIProtocol, Sendable {
 
             var request = URLRequest(url: url)
             request.httpMethod = "GET"
-            request.timeoutInterval = 20
+            request.timeoutInterval = AppDefaults.Timing.apiHTTPTimeoutSeconds
             request.setValue("application/json", forHTTPHeaderField: "Accept")
-            request.setValue("Aurelix-macOS/\(clientVersion)", forHTTPHeaderField: "User-Agent")
-            request.setValue(clientVersion, forHTTPHeaderField: "X-Client-Version")
-            request.setValue(contractVersion, forHTTPHeaderField: "X-Contract-Version")
+            request.setValue("\(AppDefaults.ProtocolConstants.userAgentPrefix)/\(clientVersion)", forHTTPHeaderField: "User-Agent")
+            request.setValue(clientVersion, forHTTPHeaderField: AppDefaults.ProtocolConstants.clientVersionHeader)
+            request.setValue(contractVersion, forHTTPHeaderField: AppDefaults.ProtocolConstants.contractVersionHeader)
             request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
 
             let (data, http) = try await transport.data(for: request)
@@ -306,11 +307,11 @@ public struct LiveAurelixAPI: AurelixAPIProtocol, Sendable {
     ) throws -> URLRequest {
         var request = URLRequest(url: endpointURL(path: path))
         request.httpMethod = method
-        request.timeoutInterval = 20
+        request.timeoutInterval = AppDefaults.Timing.apiHTTPTimeoutSeconds
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Aurelix-macOS/\(clientVersion)", forHTTPHeaderField: "User-Agent")
-        request.setValue(clientVersion, forHTTPHeaderField: "X-Client-Version")
-        request.setValue(contractVersion, forHTTPHeaderField: "X-Contract-Version")
+        request.setValue("\(AppDefaults.ProtocolConstants.userAgentPrefix)/\(clientVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue(clientVersion, forHTTPHeaderField: AppDefaults.ProtocolConstants.clientVersionHeader)
+        request.setValue(contractVersion, forHTTPHeaderField: AppDefaults.ProtocolConstants.contractVersionHeader)
 
         if let accessToken {
             request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")

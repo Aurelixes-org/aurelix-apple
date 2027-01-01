@@ -1,0 +1,10 @@
+// Aurelix for macOS — Single Source of Truth for Build-Time External Endpoints.
+// Change domains here to update Info.plist (API, Portal, Register, Pricing, Sparkle Feed, Bypass).
+// Note: `$()` prevents Xcode xcconfig from treating `//` as a comment delimiter.
+
+AURELIX_API_BASE_URL = https:/$()/portal.aurelixes.com
+AURELIX_PORTAL_BASE_URL = $(AURELIX_API_BASE_URL)
+AURELIX_REGISTER_URL = $(AURELIX_PORTAL_BASE_URL)/register
+AURELIX_PRICING_URL = $(AURELIX_PORTAL_BASE_URL)/pricing
+AURELIX_UPDATE_FEED_URL = https:/$()/releases.aurelixes.com/macos/appcast.xml
+AURELIX_EXTRA_BYPASS_DOMAINS = aurelixes.link

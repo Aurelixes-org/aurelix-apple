@@ -956,18 +956,7 @@ struct OverviewView: View {
     }
 
     private var pricingURL: URL {
-        if let env = ProcessInfo.processInfo.environment["AURELIX_PRICING_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !env.isEmpty,
-           let url = URL(string: env) {
-            return url
-        }
-        if let plist = Bundle.main.object(forInfoDictionaryKey: "AURELIX_PRICING_URL") as? String {
-            let trimmed = plist.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty, let url = URL(string: trimmed) {
-                return url
-            }
-        }
-        return URL(string: "https://portal.aurelixes.com/pricing")!
+        AppEndpoints.pricingURL()
     }
 
     private func openPricingPage() {
@@ -975,8 +964,9 @@ struct OverviewView: View {
     }
 
     private func copyTerminalProxyCommand() {
+        let host = AppDefaults.Network.loopbackHost
         let port = appStore.mixedPort
-        let cmd = "export https_proxy=http://127.0.0.1:\(port) http_proxy=http://127.0.0.1:\(port) all_proxy=socks5://127.0.0.1:\(port)"
+        let cmd = "export https_proxy=http://\(host):\(port) http_proxy=http://\(host):\(port) all_proxy=socks5://\(host):\(port)"
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(cmd, forType: .string)
         copiedTerminalProxy = true

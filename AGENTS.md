@@ -38,16 +38,34 @@ Engineering rules, architectural boundaries, and verification gates for `aurelix
 - **Git & GitHub**: Follow the `git-operations` skill (`.agents/skills/git-operations/SKILL.md`) for branch policy (`main` as SSOT, promote via `git push origin main:release`, no direct commits or unapproved force-pushes to `release`) and GitHub operations.
 - **Releases**: `version.json` (`version` + `build`) is the version SSOT; production releases trigger exclusively on `release` branch when `version.json.version` changes. **Never** commit Apple `.p12`, notarization credentials, `SPARKLE_PRIVATE_ED_KEY`, or R2 credentials. Follow the `release-macos` skill (`.agents/skills/release-macos/SKILL.md`) and `docs/release-runbook.md`.
 
-## 5. Repository Layout
+## 5. Configuration SSOT, Constant Reuse & File Organization
+
+1. **External Endpoints & Configuration SSOT (Zero Scattered Hardcoding)**:
+   - Manage all external domains, API Base URL, OAuth authorize/callback endpoints, Portal/register/pricing URLs, Sparkle update feed (`SUFeedURL`), VPN self-domain bypass/DNS filter whitelists, and release default origins from the single configuration source: `Config/Endpoints.xcconfig` (injected into `App/Support/Info.plist` via `$(AURELIX_*)`) and `Packages/AurelixCore/Sources/AurelixShared/AppEndpoints.swift`.
+   - **Never** scatter raw production domains or URLs across Swift business logic, SwiftUI views, `Info.plist`, Xcode target overrides, or release scripts. When adding or changing an external endpoint, update the single source only and ensure all consumers (client code, `Info.plist`, CI/release scripts) stay in sync.
+   - Derive proxy bypass domains, Mihomo `fake-ip-filter`, and `nameserver-policy` entries automatically from `AppEndpoints` rather than hand-maintaining duplicate lists.
+2. **Type Ownership & Discoverable File Organization**:
+   - Tightly cohesive small models may share a file, but **never** place unrelated domain types (e.g., app preference enums such as language or appearance modes) inside unrelated aggregate files (e.g., `CoreModels.swift` or proxy model files).
+   - Give public types with distinct semantics a domain-appropriate file so developers can locate them directly by type/file name.
+3. **Shared Base Instances, Protocol Constants & Build Settings (No Copy-Paste Boilerplate)**:
+   - Centralize shared stateless helpers/instances (e.g., `ContractJSONCoding`, `URLSessionHTTPTransport`) and recurring network, protocol, routing, and timing defaults in `Packages/AurelixCore/Sources/AurelixShared/AppDefaults.swift` (default port `7890`, upstream DNS/DoH, Fake-IP range, TUN DNS IP, `generate_204`, `X-Contract-Version`, `aurelix://auth/callback`, `PROXY`/`DIRECT`/`REJECT`, heartbeat/sync/HTTP/kernel timeouts) — **never** duplicate magic strings or ad-hoc instances across modules.
+   - Centralize shared build configuration (`MACOSX_DEPLOYMENT_TARGET`, `SWIFT_VERSION`, endpoint build settings) in `Config/Endpoints.xcconfig`, project-level `Aurelix.xcodeproj` settings, and `Packages/AurelixCore/Package.swift` rather than copy-pasting across targets.
+   - **Never** alter persisted compatibility identifiers (`link.aurelixes.macos`, `link.aurelixes.macos.helper`, Keychain service names, HWID salt, or existing `UserDefaults` keys).
+4. **Preserve Existing Centralized Boundaries**:
+   - Keep all user-facing copy in `App/UI/i18n/` (`I18nStore` / `I18nCatalog`); never hardcode Chinese/English strings in business logic or views.
+   - Keep all visual tokens (colors, corner radii, hairline borders, typography) in `App/UI/Theme/AurelixTheme.swift`; never scatter raw hex values or ad-hoc styling constants in views.
+
+## 6. Repository Layout
 
 - `App/` — macOS SwiftUI app (`MenuBarExtra` + `NavigationSplitView`).
+- `Config/` — Build-time `.xcconfig` SSOT (`Endpoints.xcconfig`) feeding `App/Support/Info.plist`.
 - `Packages/AurelixCore/` — SwiftPM core (`AurelixShared`, `MihomoCore`, `SystemProxyCore`, `AurelixService`, `PrivilegedHelperClient`, `AppState`).
 - `Helper/` — `SMAppService.daemon` privileged root helper for TUN mode.
 - `Watchdog/` — Crash-safe proxy watchdog (`Contents/Helpers/aurelix-watchdog`).
 - `Contracts/` & `Scripts/` — Generated contract schemas, contract sync, DMG packaging, and R2 release scripts.
 - `docs/` — Specs (`architecture/overview.md`, `contracts/sync-and-mapping.md`, `security/auth-and-hwid.md`, `milestones/roadmap.md`, `release-runbook.md`).
 
-## 6. Verification Before Finishing Any Task
+## 7. Verification Before Finishing Any Task
 
 - Run `swift test --package-path Packages/AurelixCore` when Swift core code changes.
 - Run `node Scripts/publish-release-r2.mjs --self-test` when release publishing scripts change.

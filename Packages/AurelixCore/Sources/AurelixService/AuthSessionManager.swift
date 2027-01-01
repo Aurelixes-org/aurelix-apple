@@ -1,3 +1,4 @@
+import AurelixShared
 import Foundation
 
 /// Coordinates authentication, PKCE OAuth state verification, Keychain persistence,
@@ -61,7 +62,7 @@ public actor AuthSessionManager {
         let pkce = try PKCEChallenge.generate()
         pendingPKCE = pkce
 
-        let authBase = api.baseURL.appendingPathComponent("auth/desktop")
+        let authBase = api.baseURL.appendingPathComponent(AppEndpoints.oauthAuthorizePath)
         guard var components = URLComponents(url: authBase, resolvingAgainstBaseURL: false) else {
             throw AurelixServiceError.invalidURL(authBase.absoluteString)
         }

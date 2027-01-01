@@ -102,7 +102,7 @@ struct SettingsView: View {
 
             settingsRow(title: i18n.text(.settingsMixedPortTitle)) {
                 HStack(spacing: 8) {
-                    VantageTextField(placeholder: "7890", text: $portInput)
+                    VantageTextField(placeholder: String(AppDefaults.Network.defaultMixedPort), text: $portInput)
                         .frame(width: 84)
                     Button(i18n.text(.apply)) {
                         if let port = Int(portInput.trimmingCharacters(in: .whitespaces)) {
